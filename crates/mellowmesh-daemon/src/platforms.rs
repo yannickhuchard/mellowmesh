@@ -287,6 +287,50 @@ pub struct PlatformStatus {
     pub invite: InviteKind,
     #[serde(skip_serializing_if = "str::is_empty")]
     pub command: &'static str,
+    /// What a turn the hub pilots is paid with (`subscription`,
+    /// `subscription_token` or `api`), for a platform where it is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<&'static str>,
+}
+
+/// Owner's choice to pay Claude Code turns with the API key:
+/// `MELLOWMESH_CLAUDE_BILLING=api`. Anything else: the subscription.
+pub const CLAUDE_BILLING_ENV: &str = "MELLOWMESH_CLAUDE_BILLING";
+
+/// Variables that make Claude Code use the API instead of the person's
+/// subscription. In print mode (`-p`) an API key is always used when
+/// present, so the hub leaves them out unless the owner chose the API.
+pub const CLAUDE_API_VARS: &[&str] = &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+
+/// How a platform's piloted turns are paid, from the environment the hub
+/// would give it. Pure: `env` answers whether a variable is set (non-empty).
+pub fn account_with(id: &str, env: impl Fn(&str) -> Option<String>) -> Option<&'static str> {
+    if id != "claude-code" {
+        return None;
+    }
+    let set = |k: &str| env(k).is_some_and(|v| !v.trim().is_empty());
+    let chose_api = env(CLAUDE_BILLING_ENV).is_some_and(|v| v.trim().eq_ignore_ascii_case("api"));
+    Some(if chose_api && CLAUDE_API_VARS.iter().any(|k| set(k)) {
+        "api"
+    } else if set("CLAUDE_CODE_OAUTH_TOKEN") {
+        "subscription_token"
+    } else {
+        "subscription"
+    })
+}
+
+/// [`account_with`] on this hub's own environment.
+pub fn account(id: &str) -> Option<&'static str> {
+    account_with(id, |k| std::env::var(k).ok())
+}
+
+/// Variables the hub removes before piloting `id`, so its turns use the
+/// person's own subscription (see [`account_with`]).
+pub fn env_to_remove(id: &str) -> &'static [&'static str] {
+    match account(id) {
+        Some("subscription") | Some("subscription_token") => CLAUDE_API_VARS,
+        _ => &[],
+    }
 }
 
 /// Normalize one process name for matching: lower case, no `.exe`.
@@ -321,6 +365,7 @@ pub fn detect_with(
                 can_chat: spec.drive.is_some() && installed(spec),
                 invite: spec.invite,
                 command: spec.command,
+                account: account(spec.id),
             }
         })
         .collect()
@@ -487,6 +532,55 @@ pub fn start() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn env_of(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        move |k| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.to_string())
+        }
+    }
+
+    #[test]
+    fn claude_turns_run_on_the_subscription_unless_the_owner_chose_the_api() {
+        // An API key lying around does not take over.
+        assert_eq!(
+            account_with("claude-code", env_of(&[("ANTHROPIC_API_KEY", "sk-ant-x")])),
+            Some("subscription")
+        );
+        // A long-lived subscription token (claude setup-token).
+        assert_eq!(
+            account_with("claude-code", env_of(&[("CLAUDE_CODE_OAUTH_TOKEN", "t")])),
+            Some("subscription_token")
+        );
+        // The owner's explicit choice, with a key to use.
+        assert_eq!(
+            account_with(
+                "claude-code",
+                env_of(&[
+                    (CLAUDE_BILLING_ENV, "api"),
+                    ("ANTHROPIC_API_KEY", "sk-ant-x")
+                ])
+            ),
+            Some("api")
+        );
+        // Chose the API but there is no key: still the subscription.
+        assert_eq!(
+            account_with("claude-code", env_of(&[(CLAUDE_BILLING_ENV, "API")])),
+            Some("subscription")
+        );
+        assert_eq!(account_with("codex", env_of(&[])), None);
+    }
+
+    #[test]
+    fn a_piloted_claude_turn_never_gets_the_api_key() {
+        if std::env::var(CLAUDE_BILLING_ENV).is_ok_and(|v| v.eq_ignore_ascii_case("api")) {
+            return;
+        }
+        assert_eq!(env_to_remove("claude-code"), CLAUDE_API_VARS);
+        assert!(env_to_remove("codex").is_empty());
+    }
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| x.to_string()).collect()

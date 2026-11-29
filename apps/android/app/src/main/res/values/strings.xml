@@ -358,6 +358,9 @@
     <string name="group_networks">%1$d Mellows · %2$d networks</string>
     <string name="group_one_network">%1$d Mellows</string>
     <string name="group_kept_on">kept on %1$s</string>
+    <string name="account_subscription">The turns this computer runs with %1$s use your own plan (your login), not an API key</string>
+    <string name="account_subscription_token">The turns this computer runs with %1$s use your own plan (a long-lived token from setup-token)</string>
+    <string name="account_api">The turns this computer runs with %1$s are billed to the API key, as the owner chose</string>
     <string name="group_waits_for_machine">%1$s gets it when %2$s wakes up</string>
     <string name="group_keeper_away">%1$s, which keeps this group, is out of reach: your phone runs it meanwhile</string>
     <string name="group_not_yours">answers only its owner</string>

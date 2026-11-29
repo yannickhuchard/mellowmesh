@@ -460,6 +460,17 @@ public sealed partial class NetworkPage : Page
                     list.Children.Add(p.Hosted
                         ? Ui.Text("A session is listening: your Mellows answer right away.", 12, Ui.Hex("#157A52"))
                         : Ui.Text($"No session is listening yet. Open {p.Name} and paste the host message once — messages wait meanwhile.", 12, Ui.Ink3));
+                    var paidBy = p.Headless ? p.Account switch
+                    {
+                        "subscription" => $"The turns this computer runs with {p.Name} use your own plan (your login), not an API key.",
+                        "subscription_token" => $"The turns this computer runs with {p.Name} use your own plan (a long-lived token from setup-token).",
+                        "api" => $"The turns this computer runs with {p.Name} are billed to the API key, as you chose.",
+                        _ => null,
+                    } : null;
+                    if (paidBy is not null)
+                    {
+                        list.Children.Add(Ui.Text(paidBy, 12, p.Account == "api" ? Ui.Ink : Ui.Ink3));
+                    }
                 }
                 if (!p.CanChat && p.Invite == "paste")
                 {

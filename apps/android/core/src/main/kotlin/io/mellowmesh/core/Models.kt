@@ -325,6 +325,10 @@ data class PlatformInfo(
     @SerialName("can_chat") val canChat: Boolean = false,
     /** A session of this platform is hosting Mellows right now. */
     val hosted: Boolean = false,
+    /** The hub itself pilots it (headless turns are on). */
+    val headless: Boolean = false,
+    /** What the hub's turns are paid with: `subscription`, `subscription_token` or `api`. */
+    val account: String? = null,
     /** The way in: `one_click`, `snippet`, `message` or `none`. */
     val connect: String = "none",
     /** MellowMesh is already among its tool servers. */

@@ -2299,7 +2299,10 @@
             for (const p of present) {
                 const row = document.createElement('div');
                 row.className = 'platform-row';
-                const drivable = p.can_chat ? (p.hosted ? ' · a session is hosting' : ' · no session hosting') : '';
+                const paid = p.headless && p.account
+                    ? (p.account === 'api' ? ' · turns billed to the API key' : ' · turns use your own plan')
+                    : '';
+                const drivable = (p.can_chat ? (p.hosted ? ' · a session is hosting' : ' · no session hosting') : '') + paid;
                 const state = p.running
                     ? `<div class="platform-state on"><span class="dot"></span>running · ${p.sessions} process${p.sessions > 1 ? 'es' : ''}${drivable}</div>`
                     : `<div class="platform-state"><span class="dot"></span>installed · asleep${drivable}</div>`;

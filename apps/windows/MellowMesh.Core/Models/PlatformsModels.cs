@@ -20,6 +20,10 @@ public sealed class PlatformInfo
     [JsonPropertyName("can_chat")] public bool CanChat { get; set; }
     /// <summary>A session of this platform is hosting Mellows right now.</summary>
     [JsonPropertyName("hosted")] public bool Hosted { get; set; }
+    /// <summary>The hub itself pilots it (headless turns are on).</summary>
+    [JsonPropertyName("headless")] public bool Headless { get; set; }
+    /// <summary>What the hub's turns are paid with: <c>subscription</c>, <c>subscription_token</c> or <c>api</c>.</summary>
+    [JsonPropertyName("account")] public string? Account { get; set; }
     /// <summary>The way in: <c>one_click</c>, <c>snippet</c>, <c>message</c> or <c>none</c>.</summary>
     [JsonPropertyName("connect")] public string Connect { get; set; } = "none";
     /// <summary>MellowMesh is already among its tool servers.</summary>

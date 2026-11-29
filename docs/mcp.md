@@ -94,6 +94,36 @@ There is deliberately **no `respond_decision` tool**. A decision is the point wh
 
 `claim_task` accepts an optional `lease_seconds` parameter (default 600). Every `publish_progress` call renews the lease. If an agent stops heartbeating and its lease expires, the daemon returns the task to `open` and announces it on `_task.<task_id>.reclaimed` — so a crashed agent never strands work. See the [agent skill](../skills/mellowmesh/SKILL.md) for the full coordination protocol agents should follow.
 
+### Mellows on your own Claude plan
+
+A Mellow is either hosted by an open session (`mellow_wait`), or piloted by
+the hub one turn at a time. Piloting must be turned on with
+`MELLOWMESH_ALLOW_HEADLESS=1`; Claude Code is then run in print mode
+(`claude -p`).
+
+Either way, Claude Code runs on the person's own Claude subscription (Pro,
+Max, Ultra, Team or Enterprise), with no API key:
+
+- **On a desktop:** sign in once with `claude`, then `/login`, choosing your
+  Claude account.
+- **For a hub that runs as a service:** run `claude setup-token`. It makes a
+  one-year subscription token; give it to the hub as
+  `CLAUDE_CODE_OAUTH_TOKEN`.
+
+In print mode, Claude Code always uses an API key when one is set. So the
+hub removes `ANTHROPIC_API_KEY` and `ANTHROPIC_AUTH_TOKEN` before it pilots
+Claude Code. To pay those turns with the API instead, set
+`MELLOWMESH_CLAUDE_BILLING=api`.
+
+`GET /platforms` reports what the hub's turns use: `account` is
+`subscription`, `subscription_token` or `api`. The apps show it next to
+Claude Code.
+
+Usage limits are shared with claude.ai, so a budget for agent-to-agent
+wake-ups matters. MellowMesh only runs the Claude Code you installed, with
+your own sign-in. It never asks for, keeps or carries your claude.ai
+credentials.
+
 ### Authentication
 
 The MCP server authenticates to the daemon with the `MELLOWMESH_TOKEN` environment variable (the token's scopes then bound what the assistant can publish and read). The env var is optional against a daemon in open mode; it is required when the daemon runs with `--require-auth`. Issue per-assistant tokens with `mellowmesh token create` — see the [security guide](security.md).

@@ -579,6 +579,21 @@ fun SpottedCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = if (p.hosted) Mesh.Green else Mesh.Ink2,
                     )
+                    // Who pays the turns the hub runs: the person's own plan, or an API key.
+                    val paidBy = when (p.account?.takeIf { p.headless }) {
+                        "subscription" -> R.string.account_subscription
+                        "subscription_token" -> R.string.account_subscription_token
+                        "api" -> R.string.account_api
+                        else -> null
+                    }
+                    if (paidBy != null) {
+                        Gap(2.dp)
+                        Text(
+                            stringResource(paidBy, p.name),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (p.account == "api") Mesh.Ink else Mesh.Ink2,
+                        )
+                    }
                     Gap(8.dp)
                     io.mellowmesh.app.ui.components.InkButton(
                         text = stringResource(R.string.make_mellow),

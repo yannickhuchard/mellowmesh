@@ -835,7 +835,15 @@ async fn run_platform(spec: &PlatformSpec, prompt: &str, b: &Binding) -> Result<
         .join("mellows")
         .join(seg);
     let _ = std::fs::create_dir_all(&workspace);
-    run_command(&exe, args, prompt, &workspace, spec.name).await
+    run_command(
+        &exe,
+        args,
+        prompt,
+        &workspace,
+        spec.name,
+        platforms::env_to_remove(spec.id),
+    )
+    .await
 }
 
 /// Run one program for one turn: `prompt` on stdin, its answer on stdout.
@@ -845,6 +853,7 @@ async fn run_command(
     prompt: &str,
     workspace: &std::path::Path,
     name: &str,
+    remove_env: &[&str],
 ) -> Result<String, String> {
     use tokio::io::AsyncWriteExt;
     let is_script = exe
@@ -866,6 +875,11 @@ async fn run_command(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // Turns run on the person's own subscription unless the owner chose
+    // the API: an API key left in the hub's environment must not take over.
+    for k in remove_env {
+        cmd.env_remove(k);
+    }
     #[cfg(windows)]
     if std::env::var_os("CLAUDE_CODE_GIT_BASH_PATH").is_none() {
         if let Some(bash) = find_git_bash() {
@@ -920,7 +934,7 @@ mod tests {
         let workspace = std::env::temp_dir().join("mellowmesh-test-karim");
         let _ = std::fs::create_dir_all(&workspace);
         let tricky = "Look at PR 12 & tell me; what about \"quotes\" | pipes > files?";
-        let got = run_command(&stand_in, &[], tricky, &workspace, "Stand-in").await;
+        let got = run_command(&stand_in, &[], tricky, &workspace, "Stand-in", &[]).await;
         assert_eq!(got.as_deref(), Ok(tricky));
     }
 
@@ -939,6 +953,7 @@ mod tests {
             "hi",
             &workspace,
             "Stand-in",
+            &[],
         )
         .await;
         let err = got.expect_err("an unknown option must fail");
