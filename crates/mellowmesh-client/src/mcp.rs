@@ -1138,8 +1138,8 @@ async fn run_tool(
             };
             client.publish(&msg).await?;
             text_block(format!(
-                "Artifact published successfully with ID: {}",
-                artifact_id
+                "Artifact published successfully with ID: {artifact_id}. Peers read it with \
+                 read_history on the topic _artifact.{artifact_id}."
             ))
         }
         "read_history" => {

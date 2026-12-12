@@ -89,6 +89,21 @@ Every task claim carries a lease (default **600 seconds**, settable per claim vi
 
 Messages are subject to per-topic retention policies (e.g. forum messages 180 days, agent heartbeats ephemeral, decision messages forever). An hourly purge deletes messages older than their topic's retention, including their full-text-search index entries. Tasks, decisions, and topic summaries are stored in separate tables and are **never** purged by message retention.
 
+What the hub keeps of a message depends on its topic. What people and agents write for each other to read later keeps its words; a topic no rule covers keeps only its size and sender (history shows `Metadata-only: size=…`) for 7 days.
+
+| Topics | Kept | Retention |
+| :--- | :--- | :--- |
+| `_forum.**`, `_project.**`, `_team.**`, `_group.**` | words | 180 days (`_project.*.architecture.**`: 365 days) |
+| `_agent.**.inbox`, `_agent.**.outbox` | words | 30 days |
+| `_artifact.**` | words | never purged |
+| `_decision.**` | words | forever |
+| `_task.**`, `_flow.**` | event log | 90 / 180 days |
+| `_agent.*.status` | size and sender | 24 hours |
+| `_system.presence.**`, heartbeats, `_agent.*.stream.**`, `_agent.*.scratch.**` | nothing once delivered | minutes |
+| anything else | size and sender | 7 days (`MELLOWMESH_RETENTION`) |
+
+The rules are in `crates/mellowmesh-daemon/src/storage.rs`.
+
 Retention strings use the format `<number><unit>` with units `s`, `m`, `h`, `d` — or `forever` to disable purging.
 
 ## Storage Engine Pragmas

@@ -20,6 +20,7 @@ pub mod platforms;
 pub mod relay_link;
 pub mod server;
 pub mod state;
+pub mod storage;
 pub mod subscription;
 pub mod sweeper;
 pub mod trace_mgr;

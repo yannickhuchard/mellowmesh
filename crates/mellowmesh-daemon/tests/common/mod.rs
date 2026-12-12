@@ -40,6 +40,35 @@ pub async fn spawn_hub_with(
     require_auth: bool,
     pairing: mellowmesh_daemon::pairing::PairingState,
 ) -> Hub {
+    let keep_everything = PersistenceConfig {
+        default: PersistencePolicy {
+            mode: PersistenceMode::Queryable,
+            retention: "7d".to_string(),
+            max_message_size: None,
+            sync: true,
+        },
+        rules: vec![],
+    };
+    spawn_hub_storing(require_auth, pairing, keep_everything).await
+}
+
+/// Like [`spawn_hub`], keeping messages by the storage rules a real hub
+/// uses ([`mellowmesh_daemon::storage::hub_persistence`]) instead of
+/// keeping everything.
+pub async fn spawn_real_storage_hub(require_auth: bool) -> Hub {
+    spawn_hub_storing(
+        require_auth,
+        Default::default(),
+        mellowmesh_daemon::storage::hub_persistence(),
+    )
+    .await
+}
+
+async fn spawn_hub_storing(
+    require_auth: bool,
+    pairing: mellowmesh_daemon::pairing::PairingState,
+    storage: PersistenceConfig,
+) -> Hub {
     let store = Store::new_in_memory().unwrap();
     let metrics = Arc::new(DaemonMetrics::default());
     let pipeline = Arc::new(PersistencePipeline::new(store.clone(), metrics.clone()));
@@ -58,15 +87,7 @@ pub async fn spawn_hub_with(
         trace_mgr: Arc::new(TraceSessionManager::new(store.clone(), metrics.clone())),
         metrics,
         pipeline,
-        policy_config: Arc::new(PersistenceConfig {
-            default: PersistencePolicy {
-                mode: PersistenceMode::Queryable,
-                retention: "7d".to_string(),
-                max_message_size: None,
-                sync: true,
-            },
-            rules: vec![],
-        }),
+        policy_config: Arc::new(storage),
         wikis: Arc::new(std::collections::HashMap::new()),
         node_id: "node://test".to_string(),
         shutdown_trigger: Arc::new(tokio::sync::Notify::new()),

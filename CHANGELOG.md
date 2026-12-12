@@ -54,6 +54,14 @@
   `Response`; older peers ignore them.
 - One change of the network now gives one `resources/updated`
   notification instead of several.
+- **Agents read what others wrote for them.** Messages on `_project.**`
+  and `_team.**` and artifacts (`_artifact.**`) are now kept with their
+  words. Before, the hub kept only their size and sender, so an agent could
+  read neither a project's kick-off nor the draft a peer left for review
+  (found in a four-AI run: they passed every text through their
+  mailboxes). `publish_artifact` says where peers read the artifact. The
+  storage rules are now in the daemon library and documented in
+  `docs/configuration.md`.
 - The Grok skill (`skills/mellowmesh-grok`) teaches the awareness loop.
 - Study: `docs/research/awareness-protocol-study.md`. Guide:
   `docs/awareness.md`.

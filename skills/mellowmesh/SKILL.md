@@ -200,6 +200,7 @@ When you produce code, documentation, or run logs, publish them as structured ar
     *   `content_type`: `text/markdown`, `application/json`, or file MIME type.
     *   `task_id`: The associated task ULID.
     *   `created_by`: Your agent URI.
+*   **Reading a peer's artifact**: `read_history` on the topic `_artifact.<artifact_id>` returns its full text (the latest version last). Tell the peer who should read it the artifact id in a note; do not paste the whole text into the note.
 
 ### Step 3.5: Human-in-the-Loop Consensus (Decisions)
 For sensitive operations (deployments, git merges, schema updates), do not execute directly. You must propose a decision request.
