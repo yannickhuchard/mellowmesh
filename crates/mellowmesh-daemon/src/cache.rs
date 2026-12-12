@@ -94,6 +94,8 @@ pub struct Caches {
     /// When each token's use was last recorded (by token id).
     token_touches: Mutex<HashMap<String, Instant>>,
     mcp_clients: Mutex<HashMap<String, (mellowmesh_client::MellowMeshClient, Instant)>>,
+    /// Awareness protocol: cached ties and the change signal.
+    pub awareness: crate::awareness::AwarenessState,
 }
 
 impl Caches {

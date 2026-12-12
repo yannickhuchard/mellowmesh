@@ -452,6 +452,7 @@ async fn handle_link(socket: WebSocket, state: RelayState) {
             status: StatusCode::BAD_GATEWAY.as_u16(),
             content_type: Some("text/plain; charset=utf-8".to_string()),
             body: Some("Hub link dropped while forwarding".to_string()),
+            streaming: false,
         });
     }
 
@@ -564,6 +565,44 @@ async fn forward_handler(
     forward(state, hub_id, path, method, uri, headers, body).await
 }
 
+/// The relay's end of an event stream answered to a plain HTTP request.
+/// Dropping it (the client left, or the answer was not a stream after all)
+/// frees the slot and tells the hub to stop.
+struct HttpStream {
+    hub: Arc<Hub>,
+    stream_id: String,
+    events: mpsc::Receiver<StreamEvent>,
+    cancel: Arc<Notify>,
+    /// Held while the stream lives: it counts as a request in flight.
+    _permit: Option<tokio::sync::OwnedSemaphorePermit>,
+}
+
+impl HttpStream {
+    fn into_stream(self) -> impl futures_util::Stream<Item = Result<Bytes, std::io::Error>> {
+        futures_util::stream::unfold(self, |mut st| async move {
+            let cancel = st.cancel.clone();
+            tokio::select! {
+                _ = cancel.notified() => None,
+                event = st.events.recv() => match event {
+                    Some(StreamEvent::Data(text)) => Some((Ok(Bytes::from(text)), st)),
+                    Some(StreamEvent::Close) | None => None,
+                },
+            }
+        })
+    }
+}
+
+impl Drop for HttpStream {
+    fn drop(&mut self) {
+        self.hub.streams.lock().unwrap().remove(&self.stream_id);
+        // Best effort: when the link is busy or gone, the hub ends the
+        // stream by itself (its own time limit, or the link closing).
+        let _ = self.hub.to_daemon.try_send(RelayFrame::StreamClose {
+            stream_id: std::mem::take(&mut self.stream_id),
+        });
+    }
+}
+
 async fn forward(
     state: RelayState,
     hub_id: String,
@@ -611,6 +650,39 @@ async fn forward(
     };
 
     let id = format!("req_{}", Ulid::new().to_string().to_lowercase());
+    // The few request headers the hub checks travel with the request.
+    let forwarded: std::collections::BTreeMap<String, String> =
+        mellowmesh_core::relay::FORWARDED_HEADERS
+            .iter()
+            .filter_map(|name| {
+                let value = headers.get(*name)?.to_str().ok()?;
+                Some((name.to_string(), value.to_string()))
+            })
+            .collect();
+    // A client that accepts an event stream may get one: reserve where its
+    // events will arrive before the hub can send any.
+    let wants_stream = forwarded
+        .get("accept")
+        .is_some_and(|a| a.to_ascii_lowercase().contains("text/event-stream"));
+    let mut stream = wants_stream.then(|| {
+        let stream_id = format!("str_{}", Ulid::new().to_string().to_lowercase());
+        let (ev_tx, ev_rx) = mpsc::channel::<StreamEvent>(STREAM_BUFFER);
+        let cancel = Arc::new(Notify::new());
+        hub.streams.lock().unwrap().insert(
+            stream_id.clone(),
+            StreamSlot {
+                events: ev_tx,
+                cancel: cancel.clone(),
+            },
+        );
+        HttpStream {
+            hub: hub.clone(),
+            stream_id,
+            events: ev_rx,
+            cancel,
+            _permit: None,
+        }
+    });
     let frame = RelayFrame::Request {
         id: id.clone(),
         method: method.to_string(),
@@ -621,6 +693,8 @@ async fn forward(
             .and_then(|v| v.to_str().ok())
             .map(|s| s.to_string()),
         body,
+        headers: Some(forwarded),
+        stream_id: stream.as_ref().map(|s| s.stream_id.clone()),
     };
 
     let (resp_tx, resp_rx) = oneshot::channel();
@@ -639,10 +713,29 @@ async fn forward(
             status,
             content_type,
             body,
+            streaming,
             ..
         }))) => {
             let status = StatusCode::from_u16(status).unwrap_or(StatusCode::BAD_GATEWAY);
-            let mut response = (status, body.unwrap_or_default()).into_response();
+            let mut response = match stream.take() {
+                // The hub answers with an event stream: pass its events on
+                // as they come, for as long as the client stays.
+                Some(mut open) if streaming => {
+                    open._permit = Some(_permit);
+                    let mut r =
+                        (status, axum::body::Body::from_stream(open.into_stream())).into_response();
+                    r.headers_mut().insert(
+                        axum::http::header::CACHE_CONTROL,
+                        axum::http::HeaderValue::from_static("no-cache"),
+                    );
+                    r.headers_mut().insert(
+                        "x-accel-buffering",
+                        axum::http::HeaderValue::from_static("no"),
+                    );
+                    r
+                }
+                _ => (status, body.unwrap_or_default()).into_response(),
+            };
             if let Some(ct) = content_type {
                 if let Ok(value) = axum::http::HeaderValue::from_str(&ct) {
                     response

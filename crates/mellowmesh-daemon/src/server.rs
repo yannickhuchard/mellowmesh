@@ -102,6 +102,10 @@ pub fn create_router(state: AppState) -> Router {
         )
         .route("/auth/tokens/:id", delete(crate::auth::revoke_token))
         .route("/whoami", get(handlers::network::whoami))
+        .route("/awareness/briefing", get(crate::awareness::get_briefing))
+        .route("/awareness/sync", post(crate::awareness::post_sync))
+        .route("/awareness/peers", get(crate::awareness::get_peers))
+        .route("/awareness/topology", get(crate::awareness::get_topology))
         .route(
             "/network",
             get(handlers::network::get_network).put(handlers::network::put_network),
@@ -1484,7 +1488,7 @@ mod tests {
         .json()
         .await
         .unwrap();
-        assert_eq!(r["result"]["protocolVersion"], "2025-06-18");
+        assert_eq!(r["result"]["protocolVersion"], "2025-11-25");
     }
 
     /// Review finding: a token-less local program could mint a human token
@@ -1893,7 +1897,7 @@ mod tests {
         // and the code can never silently drift apart again.
         assert_eq!(
             tools.len(),
-            35,
+            38,
             "MCP tool count changed — update README.md and docs/mcp.md to match"
         );
 

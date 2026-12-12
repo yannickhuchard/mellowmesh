@@ -128,6 +128,7 @@ are the most widely supported shape across generators, including C#.
 | `parse_pairing_uri(uri) -> PairingInfo` | Strict pairing-URI validation (below). |
 | `parse_ui_card(json) -> MeshUiCard` | Strict MeshUI validation (below). |
 | `layout_graph(nodes, edges, width, height, seed) -> MeshGraph` | Pure, deterministic graph layout. |
+| `teamwork_from_json(peers_json, topology_json, me, width, height) -> Teamwork` | Pure: the Teamwork view from the hub's two awareness answers (below). |
 | `conversation_for_topic(topic) -> ConversationRef?` | Topic → conversation classification. |
 | `dm_conversation_id(a, b) -> String` | Canonical `_chat.dm.<a>.<b>` id for two humans. |
 | `accent_for(id) -> Accent`, `avatar_seed_for(id) -> u64` | Stable visual identity (FNV-1a). |
@@ -148,6 +149,7 @@ are the most widely supported shape across generators, including C#.
 | `mark_read(conversation_id, up_to_ms)`, `read_marker(conversation_id)` | Local read state driving `unread`. |
 | `subscribe(pattern, listener)` | `SubscriptionHandle { cancel(), is_active(), pattern() }` |
 | `graph(width, height)` | `MeshGraph` built from `home()` and laid out with seed = hash(me). |
+| `teamwork(width, height)` | `Teamwork { helpers, ties, groups, missing, width, height }`: how the helpers work together. See *Teamwork*. |
 
 `MeshConfig { base_url, token?, e2e?, device_name, principal? }`:
 
@@ -335,6 +337,29 @@ flow: the hub shows the QR; the app calls a relay/hub pairing endpoint with
 `code`, verifies the hub's key against `fp`, and receives a device-scoped
 **human** token, then `connect`s with `base_url = hub_url`, `e2e = true`.
 Until then `parse_pairing_uri` only validates.
+
+## Teamwork
+
+`teamwork(width, height)` reads the hub's awareness protocol
+(`GET /awareness/peers`, `GET /awareness/topology`; see
+[docs/awareness.md](../../docs/awareness.md)) and returns what a shell
+draws, already placed on a `width` × `height` canvas:
+
+* `helpers`: `TeamworkHelper { id, display_name, owner, is_mine, presence,
+  offers, needs, goals, note?, x, y, group?, holds_group_together, ties,
+  avatar_seed, accent }`. Presence is the hub's observation. Members of a
+  group sit close to each other; the layout is deterministic.
+* `ties`: `TeamworkTie { from, to, strength (0..1), kinds, why }`, strongest
+  first. `kinds`: `Complements` (one offers what the other needs),
+  `SharesGoal`, `WorksTogether`, `Follows`, `SameOwner`.
+* `groups`: `TeamworkGroup { id, members, about }`.
+* `missing`: `TeamworkMissing { kind, subject, about, detail }` with `kind`
+  `NobodyOffers`, `NobodyCanDo` or `WorksAlone`.
+
+Refresh on `PresenceChanged` events and about every 30 seconds while the
+view is shown. A hub without the protocol answers `MeshError.NotFound`:
+show "not available on this hub". Names, goals, needs and reasons were
+written by other parties: draw them as plain text.
 
 ## Mesh graph
 

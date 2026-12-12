@@ -224,6 +224,7 @@ async fn test_slow_subscriber_does_not_stall_link() {
                                 status: 200,
                                 content_type: Some("text/plain".to_string()),
                                 body: Some("pong".to_string()),
+                                streaming: false,
                             })
                             .await;
                     }

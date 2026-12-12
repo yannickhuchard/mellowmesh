@@ -17,6 +17,13 @@ phone. It connects to **your** hub (`mellowmeshd`, REST + WebSocket on port
 - **All tasks** (master board with filters), **Roadmap** (live multi-lane
   timeline with waiting / running bars, dependencies, critical path and a
   "now" line; pinch and drag to move around), helper and team boards.
+- **Teamwork** — how your helpers work together: a picture with a line between
+  two helpers that work together (the thicker, the more; tap a helper or a line
+  to read why), what is missing ("Nobody offers translation. Poet needs it."),
+  the groups and who holds each together, then every helper with what it is
+  good at, needs and works toward. Opened from the Plaza or from a network; it
+  refreshes when a helper arrives or leaves and every 30 seconds while open,
+  and says so calmly when the hub cannot tell (an older hub).
 - **Network** — spaces (private / closed / open), teams and their rooms; the
   owner can change them, everyone else sees them read-only.
 - **Settings** — "How loud can helpers be?" (Glance, Whisper, Tap, Knock,
@@ -37,7 +44,8 @@ apps/android/
 │   └── src/main/kotlin/io/mellowmesh/core/
 │       Models, MeshClient (OkHttp REST + WebSocket), Pairing (link v2),
 │       Conversations, Chat, MeshUi, MiniMarkdown, Ladder, HomeModel,
-│       Shops, TaskBoard (board, roadmap, live reducer)
+│       Shops, TaskBoard (board, roadmap, live reducer), Teamwork (who
+│       works with whom: layout, plain sentences)
 └── app/                     the Android app (Jetpack Compose, Material 3)
     └── src/main/java/io/mellowmesh/app/
         data/ (secure config, repository), notify/ (ladder notifications),

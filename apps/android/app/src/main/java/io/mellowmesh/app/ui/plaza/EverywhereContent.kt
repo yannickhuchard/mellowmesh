@@ -48,6 +48,7 @@ import io.mellowmesh.app.ui.components.MeshCard
 import io.mellowmesh.app.ui.components.Mello
 import io.mellowmesh.app.ui.components.NameWithTag
 import io.mellowmesh.app.ui.components.SectionTitle
+import io.mellowmesh.app.ui.teamwork.TeamworkEntry
 import io.mellowmesh.app.ui.theme.Mesh
 import io.mellowmesh.core.EverywhereModel
 import io.mellowmesh.core.MachineHealth
@@ -68,6 +69,7 @@ fun EverywhereContent(
     onPlace: (Place) -> Unit,
     onHelper: (String) -> Unit,
     onCall: (machineId: String, agentId: String) -> Unit,
+    onTeamwork: () -> Unit,
 ) {
     val app = LocalContext.current.meshApp
     val model by app.repo.everywhere.collectAsStateWithLifecycle()
@@ -172,6 +174,8 @@ fun EverywhereContent(
             item { SectionTitle(stringResource(R.string.everywhere_other_mellows)) }
             items(others, key = { "eo-" + it.card.id }) { h -> PlacedRow(h, m.showNetworks) { open(h) } }
         }
+
+        item(key = "teamwork") { TeamworkEntry(onClick = onTeamwork) }
 
         // A machine to fix comes last: it must not push the working ones down.
         for (st in machines.filter { it.health.needsFix }) {

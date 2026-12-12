@@ -21,6 +21,7 @@ pub mod pairing;
 pub mod presence;
 pub mod session;
 mod snapshot;
+pub mod teamwork;
 mod transport;
 
 pub use conversation::{
@@ -42,6 +43,10 @@ pub use model::{
 pub use pairing::{parse_pairing_uri, PairingInfo};
 pub use presence::Presence;
 pub use session::{MeshConfig, MeshSession, SubscriptionHandle};
+pub use teamwork::{
+    teamwork_from_json, Teamwork, TeamworkGroup, TeamworkHelper, TeamworkMissing,
+    TeamworkMissingKind, TeamworkTie, TeamworkTieKind,
+};
 
 /// Version of this core library (the workspace version).
 #[uniffi::export]

@@ -56,6 +56,7 @@ import io.mellowmesh.app.ui.components.Gap
 import io.mellowmesh.app.ui.components.MeshCard
 import io.mellowmesh.app.ui.components.SectionTitle
 import io.mellowmesh.app.ui.components.meshViewModel
+import io.mellowmesh.app.ui.teamwork.TeamworkEntry
 import io.mellowmesh.app.ui.theme.Mesh
 import io.mellowmesh.core.Access
 import io.mellowmesh.core.NetworkOverview
@@ -217,6 +218,7 @@ fun NetworkScreen(
     onSpace: (String) -> Unit,
     onTeam: (String) -> Unit,
     onChat: (String) -> Unit = {},
+    onTeamwork: () -> Unit = {},
 ) {
     val vm = meshViewModel(key = "network") { NetworkViewModel(it) }
     val state by vm.state.collectAsStateWithLifecycle()
@@ -336,6 +338,9 @@ fun NetworkScreen(
                         }
                     }
                 }
+
+                // How the helpers of this network work together.
+                item { TeamworkEntry(onClick = onTeamwork) }
 
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {

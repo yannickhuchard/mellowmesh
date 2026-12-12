@@ -29,24 +29,7 @@ pub async fn register_agent(
     match state.store.register_agent(&agent) {
         Ok(_) => {
             state.caches.agents.invalidate();
-            // Publish registry sync event message
-            let mut headers = HashMap::new();
-            headers.insert("x-registry-action".to_string(), "register".to_string());
-
-            let msg = Message {
-                id: format!("msg_{}", ulid::Ulid::new().to_string().to_lowercase()),
-                topic: "_system.registry.agent".to_string(),
-                from: format!("agent://{}/daemon", state.node_id),
-                owner: None,
-                timestamp: chrono::Utc::now(),
-                content_type: "application/json".to_string(),
-                body: serde_json::to_string(&agent).unwrap_or_default(),
-                headers: Some(headers),
-                payload: None,
-                parent_id: None,
-            };
-            let _ = crate::handlers::message::handle_publish(std::sync::Arc::new(state), msg).await;
-
+            announce_registration(&state, &agent).await;
             Ok(StatusCode::OK)
         }
         Err(e) => Err((
@@ -54,6 +37,28 @@ pub async fn register_agent(
             format!("Failed to register agent: {e}"),
         )),
     }
+}
+
+/// Tell the network (and peered hubs) about a registration, and put the
+/// agent on the awareness roster.
+pub(crate) async fn announce_registration(state: &AppState, agent: &AgentRegistration) {
+    crate::awareness::on_registered(state, agent);
+    let mut headers = HashMap::new();
+    headers.insert("x-registry-action".to_string(), "register".to_string());
+
+    let msg = Message {
+        id: format!("msg_{}", ulid::Ulid::new().to_string().to_lowercase()),
+        topic: "_system.registry.agent".to_string(),
+        from: format!("agent://{}/daemon", state.node_id),
+        owner: None,
+        timestamp: chrono::Utc::now(),
+        content_type: "application/json".to_string(),
+        body: serde_json::to_string(agent).unwrap_or_default(),
+        headers: Some(headers),
+        payload: None,
+        parent_id: None,
+    };
+    let _ = crate::handlers::message::handle_publish(std::sync::Arc::new(state.clone()), msg).await;
 }
 
 pub async fn list_agents(

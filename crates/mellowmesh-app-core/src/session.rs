@@ -531,6 +531,34 @@ impl MeshSession {
         let (nodes, edges) = graph_inputs(&home);
         layout_graph(nodes, edges, width, height, stable_hash(&self.me.id))
     }
+
+    /// The "Teamwork" view: how the helpers work together (who is around,
+    /// what each offers, needs and works toward, the ties between them,
+    /// the groups, and what the network lacks), laid out for a `width` ×
+    /// `height` canvas. Read-only; refresh it on `PresenceChanged` events
+    /// and about every 30 seconds while it is shown.
+    ///
+    /// A hub without the awareness protocol answers `NotFound`.
+    pub fn teamwork(
+        &self,
+        width: f64,
+        height: f64,
+    ) -> Result<crate::teamwork::Teamwork, MeshError> {
+        self.run(async {
+            let (peers, topology) = tokio::try_join!(
+                self.api.get_json::<serde_json::Value>("/awareness/peers"),
+                self.api
+                    .get_json::<serde_json::Value>("/awareness/topology"),
+            )?;
+            Ok(crate::teamwork::build_teamwork(
+                &peers,
+                &topology,
+                &self.me.id,
+                width,
+                height,
+            ))
+        })
+    }
 }
 
 #[cfg(test)]

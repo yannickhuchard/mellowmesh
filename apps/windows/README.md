@@ -17,6 +17,7 @@ initials, polite interruptions, Mello the guide.
 | **Shops** | The helpers on your hub, window-shopping style. A helper's page shows its task board and three numbers. |
 | **Master board** | Every task on the network as swimlanes (per helper/person or per team), with a live activity strip. |
 | **Roadmap** | Live multi-lane timeline: striped = waiting, indigo = working, green = done, amber outline = critical path, dependency arrows, a moving *now* line, zoom (hour/day/week). |
+| **Teamwork** | How your helpers work together, read-only: a picture where helpers of one group stand in the same circle and a line joins two helpers who can help each other (thicker = closer) — pick a helper or a line to read why. Below it: *What is missing*, the groups that formed and who holds each together, and every helper with what it offers, needs and works toward. Refreshes about every 30 seconds and when a helper comes or leaves; on a hub without this feature the page says so. |
 | **Your network** | Name and default (Closed/Open), *Phones on your Wi-Fi* (LAN access), spaces with lock / key / open padlock, teams (members, roles, team room, board, roadmap). Owners edit; everyone else reads. |
 | **Settings** | "How loud can helpers be?" (Glance · Whisper · Tap · Knock · Alarm), quiet hours (21:00–08:00 by default), daily digest, **Devices** (paired phones, *Connect a phone*), connection, Disconnect. |
 | **Connect a phone** | One QR code to scan with the MellowMesh phone app — see [Connect a phone](#connect-a-phone). |
@@ -60,7 +61,7 @@ The one-shot script restores, runs the Core tests, builds and publishes:
 
 The UI-free library (`MellowMesh.Core`: hub client, models, conversation
 rules, MeshUI parser, interruption ladder, Plaza/campus model, boards,
-roadmap, task-event reducer, phone pairing and QR codes) has xUnit tests
+roadmap, task-event reducer, teamwork, phone pairing and QR codes) has xUnit tests
 that run anywhere .NET 8 runs — no hub and no network needed (a fake
 `HttpMessageHandler` and a scripted WebSocket; the pairing QR codes are
 decoded back with ZXing.Net to prove a phone can read them):
@@ -220,7 +221,7 @@ apps/windows/
 ├─ MellowMesh.Core/          net8.0, no UI: MeshClient (REST + WebSocket), models, pairing
 │                            (links, phone pairing, QR matrix), conversations, MeshUI,
 │                            interruption ladder, Plaza & campus, boards, roadmap,
-│                            task-event reducer
+│                            task-event reducer, teamwork (who works with whom)
 ├─ MellowMesh.Core.Tests/    xUnit
 ├─ MellowMesh.App/           WinUI 3 app (Views/, Controls/, Services/, Themes/)
 └─ build.ps1

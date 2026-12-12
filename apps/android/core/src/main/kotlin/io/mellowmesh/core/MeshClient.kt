@@ -300,6 +300,14 @@ class MeshClient(
 
     fun agents(): List<AgentRegistration> = get("agents", ListSerializer(AgentRegistration.serializer()))
 
+    // ---- how helpers work together -----------------------------------------------
+
+    /** The helpers this caller may see: presence, what each offers, needs and works toward. */
+    fun awarenessPeers(): AwarenessPeers = get("awareness/peers", AwarenessPeers.serializer())
+
+    /** The ties between those helpers, their groups and what is missing. */
+    fun awarenessTopology(): AwarenessTopology = get("awareness/topology", AwarenessTopology.serializer())
+
     // ---- groups kept by this hub -------------------------------------------------
 
     /** The groups of Mellows this hub keeps (owner only). */

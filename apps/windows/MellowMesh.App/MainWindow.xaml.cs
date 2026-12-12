@@ -11,7 +11,7 @@ namespace MellowMesh.App;
 
 /// <summary>
 /// The shell: NavigationView over Mica with Plaza · Chats · To do · Shops,
-/// the boards, Your network, and Help (Mello) + Settings in the footer.
+/// the boards, Teamwork, Your network, and Help (Mello) + Settings in the footer.
 /// Whisper and Tap interruptions appear as quiet strips at the top.
 /// </summary>
 public sealed partial class MainWindow : Window
@@ -142,6 +142,7 @@ public sealed partial class MainWindow : Window
             "shops" => typeof(ShopsPage),
             "board" => typeof(MasterBoardPage),
             "roadmap" => typeof(RoadmapPage),
+            "teamwork" => typeof(TeamworkPage),
             "network" => typeof(NetworkPage),
             "team" => typeof(TeamPage),
             "helper" => typeof(HelperPage),

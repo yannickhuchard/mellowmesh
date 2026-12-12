@@ -429,6 +429,51 @@ fn app_core_against_real_daemon() {
         .iter()
         .all(|n| (0.0..=800.0).contains(&n.x) && (0.0..=600.0).contains(&n.y)));
 
+    // --- teamwork -----------------------------------------------------------
+    // Two helpers say what they offer, need and work toward (as their
+    // plugins would); the app sees them tied, in one group, on its canvas.
+    {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(async {
+            let c = MellowMeshClient::loopback(port);
+            for body in [
+                serde_json::json!({ "agent_id": "agent://test/alpha", "profile": {
+                    "capabilities": ["code.write"], "needs": ["code review"],
+                    "goals": [{ "text": "Ship the billing API" }] } }),
+                serde_json::json!({ "agent_id": "agent://other/beta", "profile": {
+                    "capabilities": ["code.review"], "needs": ["translation"],
+                    "goals": [{ "text": "Review the billing API" }] } }),
+            ] {
+                c.awareness_sync(&body).await.unwrap();
+            }
+        });
+    }
+    let teamwork = session.teamwork(800.0, 600.0).unwrap();
+    let alpha = teamwork
+        .helpers
+        .iter()
+        .find(|h| h.id == "agent://test/alpha")
+        .unwrap();
+    assert!(alpha.is_mine);
+    assert_eq!(alpha.presence, mellowmesh_app_core::Presence::Online);
+    assert_eq!(alpha.goals, vec!["Ship the billing API"]);
+    assert_eq!(alpha.needs, vec!["code review"]);
+    assert_eq!(alpha.ties, 1);
+    let tie = &teamwork.ties[0];
+    assert!(tie
+        .kinds
+        .contains(&mellowmesh_app_core::TeamworkTieKind::Complements));
+    assert!(tie.why.iter().any(|w| w.contains("code review")), "{tie:?}");
+    assert_eq!(teamwork.groups.len(), 1);
+    assert_eq!(alpha.group, Some(teamwork.groups[0].id));
+    assert!(teamwork.missing.iter().any(|m| m.kind
+        == mellowmesh_app_core::TeamworkMissingKind::NobodyOffers
+        && m.subject == "translation"));
+    assert!(teamwork
+        .helpers
+        .iter()
+        .all(|h| (0.0..=800.0).contains(&h.x) && (0.0..=600.0).contains(&h.y)));
+
     sub.cancel();
     assert!(!sub.is_active());
 }

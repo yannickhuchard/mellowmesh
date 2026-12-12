@@ -68,6 +68,11 @@
                         <FontIcon Glyph="&#xE7C4;" />
                     </NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem x:Name="TeamworkItem" Content="Teamwork" Tag="teamwork">
+                    <NavigationViewItem.Icon>
+                        <FontIcon Glyph="&#xE71B;" />
+                    </NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem x:Name="NetworkItem" Content="Your network" Tag="network">
                     <NavigationViewItem.Icon>
                         <FontIcon Glyph="&#xE774;" />

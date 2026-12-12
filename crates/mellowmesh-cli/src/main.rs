@@ -54,6 +54,19 @@ enum Commands {
     /// List registered agents
     Agents,
 
+    /// The awareness protocol: who is around, and the shape of the network
+    Awareness {
+        /// peers (default): the roster; topology: ties, clusters, bridges and gaps; briefing: what a plugin is told at load
+        #[arg(default_value = "peers")]
+        view: String,
+        /// See it as one of your agents (agent://<owner>/<name>)
+        #[arg(long = "as")]
+        as_agent: Option<String>,
+        /// Print the raw JSON
+        #[arg(long)]
+        json: bool,
+    },
+
     /// Task management
     Task(TaskCmd),
 
@@ -828,6 +841,13 @@ async fn main() -> anyhow::Result<()> {
         },
         Commands::Agents => {
             commands::run_agents(&client).await?;
+        }
+        Commands::Awareness {
+            view,
+            as_agent,
+            json,
+        } => {
+            commands::run_awareness(&client, &view, as_agent.as_deref(), json).await?;
         }
         Commands::Task(TaskCmd { action }) => match action {
             TaskAction::Create {

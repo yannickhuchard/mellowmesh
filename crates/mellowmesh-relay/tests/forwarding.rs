@@ -75,6 +75,7 @@ async fn test_forwarding_roundtrip_and_hub_security() {
                         status: 200,
                         content_type: Some("application/json".to_string()),
                         body: Some(echo.to_string()),
+                        streaming: false,
                     };
                     tx.send(WsMessage::Text(serde_json::to_string(&frame).unwrap()))
                         .await
@@ -280,4 +281,162 @@ async fn test_live_stream_through_relay() {
         .expect("hub should receive StreamClose")
         .unwrap();
     assert!(closed_stream.starts_with("str_"));
+}
+
+/// A hub that answers a request with an event stream: the relay passes the
+/// events on as they come, forwards the headers the hub checks, and tells
+/// the hub to stop when the client leaves.
+#[tokio::test]
+async fn test_event_stream_answer_and_forwarded_headers() {
+    let port = 40039;
+    start_relay(port).await;
+
+    let (ws, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/link"))
+        .await
+        .unwrap();
+    let (mut tx, mut rx) = ws.split();
+    tx.send(WsMessage::Text(
+        serde_json::to_string(&RelayFrame::Register {
+            hub_id: "hub3".to_string(),
+            link_key: "key3".to_string(),
+        })
+        .unwrap(),
+    ))
+    .await
+    .unwrap();
+    let _ack = rx.next().await.unwrap().unwrap();
+
+    let (closed_tx, closed_rx) = tokio::sync::oneshot::channel::<String>();
+    tokio::spawn(async move {
+        let mut closed_tx = Some(closed_tx);
+        let frame = |f: &RelayFrame| WsMessage::Text(serde_json::to_string(f).unwrap());
+        while let Some(Ok(msg)) = rx.next().await {
+            let WsMessage::Text(text) = msg else {
+                continue;
+            };
+            match serde_json::from_str::<RelayFrame>(&text) {
+                Ok(RelayFrame::Request {
+                    id,
+                    headers,
+                    stream_id,
+                    ..
+                }) => {
+                    let headers = headers.expect("the relay forwards the headers");
+                    match stream_id {
+                        // The client accepts a stream: answer with one.
+                        Some(stream_id) => {
+                            tx.send(frame(&RelayFrame::Response {
+                                id,
+                                status: 200,
+                                content_type: Some("text/event-stream".to_string()),
+                                body: None,
+                                streaming: true,
+                            }))
+                            .await
+                            .unwrap();
+                            for text in [
+                                format!("data: {}\n\n", serde_json::to_string(&headers).unwrap()),
+                                "data: caf".to_string(),
+                                "é\n\n".to_string(),
+                            ] {
+                                tx.send(frame(&RelayFrame::StreamData {
+                                    stream_id: stream_id.clone(),
+                                    text,
+                                }))
+                                .await
+                                .unwrap();
+                            }
+                        }
+                        None => {
+                            tx.send(frame(&RelayFrame::Response {
+                                id,
+                                status: 200,
+                                content_type: Some("application/json".to_string()),
+                                body: Some(serde_json::to_string(&headers).unwrap()),
+                                streaming: false,
+                            }))
+                            .await
+                            .unwrap();
+                        }
+                    }
+                }
+                Ok(RelayFrame::StreamClose { stream_id }) => {
+                    if let Some(tx) = closed_tx.take() {
+                        let _ = tx.send(stream_id);
+                    }
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let http = reqwest::Client::new();
+    let url = format!("http://127.0.0.1:{port}/hub/hub3/mcp");
+
+    // A plain request: the checked headers arrive, nothing else does.
+    let seen: serde_json::Value = http
+        .post(&url)
+        .header("MCP-Protocol-Version", "2026-07-28")
+        .header("Mcp-Method", "tools/call")
+        .header("Mcp-Name", "list_tasks")
+        .header("X-Mellowmesh-Remote", "forged")
+        .header("Cookie", "a=b")
+        .body("{}")
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    // (`accept` is on the list too: the HTTP client adds its own.)
+    assert_eq!(
+        seen,
+        serde_json::json!({
+            "accept": "*/*",
+            "mcp-protocol-version": "2026-07-28",
+            "mcp-method": "tools/call",
+            "mcp-name": "list_tasks"
+        })
+    );
+
+    // A client that accepts an event stream gets the hub's events as they
+    // come, while the stream stays open.
+    let mut resp = http
+        .post(&url)
+        .header("Accept", "application/json, text/event-stream")
+        .header("Mcp-Method", "subscriptions/listen")
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), 200);
+    assert_eq!(
+        resp.headers().get("content-type").unwrap(),
+        "text/event-stream"
+    );
+    let mut got = String::new();
+    while !got.contains("café") {
+        let chunk = tokio::time::timeout(tokio::time::Duration::from_secs(3), resp.chunk())
+            .await
+            .expect("events arrive while the stream is open")
+            .unwrap()
+            .expect("the stream is still open");
+        got.push_str(std::str::from_utf8(&chunk).unwrap());
+    }
+    assert!(
+        got.contains("\"mcp-method\":\"subscriptions/listen\""),
+        "{got}"
+    );
+    assert!(
+        got.contains("text/event-stream"),
+        "accept is forwarded: {got}"
+    );
+
+    // The client leaves: the hub is told to stop.
+    drop(resp);
+    let closed = tokio::time::timeout(tokio::time::Duration::from_secs(3), closed_rx)
+        .await
+        .expect("the hub should receive StreamClose")
+        .unwrap();
+    assert!(closed.starts_with("str_"));
 }

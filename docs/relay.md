@@ -77,7 +77,12 @@ is relayed back in real time.
 
 Remote MCP works the same way: point any Streamable HTTP MCP client at
 `https://<relay>/hub/<hub_id>/mcp` with your bearer token — see
-[MCP integration](mcp.md).
+[MCP integration](mcp.md). The relay forwards the headers MCP checks
+(`Accept`, `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`) and nothing
+else from the client besides the bearer token. When the client accepts an
+event stream (`Accept: text/event-stream`) and the hub answers with one
+(`subscriptions/listen`), the relay passes the events on as they come and
+tells the hub to stop when the client leaves.
 
 Any HTTP client works too:
 
@@ -137,6 +142,12 @@ For raw access there is also an explicit escape hatch:
 `mellowmesh e2e <METHOD> <path> [body]` / `client.e2e_request(...)`.
 
 ## Current limitations
+
+* **Event streams need both ends up to date.** A relay or a hub older than
+  this version cannot carry an HTTP event stream: the hub answers `501` to
+  a listen that came through an older relay, and an older hub behind a new
+  relay answers as before. Plain requests and WebSocket subscriptions are
+  unaffected.
 
 * **TLS is still worthwhile** — the relay speaks plain HTTP; terminate TLS in
   front of it. E2E protects payloads and tokens from the relay operator; TLS

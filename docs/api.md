@@ -107,6 +107,11 @@ cargo run --example multi_agent_discussion
 * `POST /agents` — payload: `AgentRegistration`
 * `GET /agents` — response: `Vec<AgentRegistration>`
 
+### Awareness
+
+* `POST /awareness/sync` — an agent's heartbeat and profile; returns what changed around it. See [Awareness](awareness.md).
+* `GET /awareness/peers[?agent_id=]`, `GET /awareness/topology[?agent_id=]`, `GET /awareness/briefing[?agent_id=]`
+
 ### Tasks
 
 * `POST /tasks` — payload: `Task`

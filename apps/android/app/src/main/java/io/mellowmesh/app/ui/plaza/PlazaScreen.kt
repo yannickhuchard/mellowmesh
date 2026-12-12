@@ -50,6 +50,7 @@ import io.mellowmesh.app.ui.components.Mello
 import io.mellowmesh.app.ui.components.NameWithTag
 import io.mellowmesh.app.ui.components.SectionTitle
 import io.mellowmesh.app.ui.components.TabHeader
+import io.mellowmesh.app.ui.teamwork.TeamworkEntry
 import io.mellowmesh.app.ui.theme.Mesh
 import io.mellowmesh.core.Access
 import io.mellowmesh.core.HelperCard
@@ -79,6 +80,7 @@ fun PlazaScreen(
     onHelper: (String) -> Unit,
     onBoard: () -> Unit,
     onRoadmap: () -> Unit,
+    onTeamwork: () -> Unit,
     onNetwork: () -> Unit,
     onSettings: () -> Unit,
     onAddMachine: () -> Unit,
@@ -110,7 +112,7 @@ fun PlazaScreen(
         val model = home
         val everywhereOn by app.repo.everywhereOn.collectAsStateWithLifecycle()
         if (everywhereOn) {
-            EverywhereContent(onAddMachine = onAddMachine, onPlace = onPlace, onHelper = onHelper, onCall = onCall)
+            EverywhereContent(onAddMachine = onAddMachine, onPlace = onPlace, onHelper = onHelper, onCall = onCall, onTeamwork = onTeamwork)
         } else if (reachable == false && (model == null || error != null)) {
             OfflinePanel(onRetry = { scope.launch { app.repo.refreshHome() } }, onCalls = onCalls, onCall = onCall)
         } else if (model == null) {
@@ -123,7 +125,7 @@ fun PlazaScreen(
                 else Text(stringResource(R.string.loading), color = Mesh.Ink2)
             }
         } else {
-            PlazaContent(model, places, labels, error, onPlace, onHelper, onBoard, onRoadmap, onNetwork, onCalls, onCall)
+            PlazaContent(model, places, labels, error, onPlace, onHelper, onBoard, onRoadmap, onTeamwork, onNetwork, onCalls, onCall)
         }
     }
 }
@@ -138,6 +140,7 @@ private fun PlazaContent(
     onHelper: (String) -> Unit,
     onBoard: () -> Unit,
     onRoadmap: () -> Unit,
+    onTeamwork: () -> Unit,
     onNetwork: () -> Unit,
     onCalls: () -> Unit,
     onCall: (machineId: String, agentId: String) -> Unit,
@@ -238,6 +241,8 @@ private fun PlazaContent(
                 }
             }
         }
+
+        item { TeamworkEntry(onClick = onTeamwork) }
 
         item { SectionTitle(stringResource(R.string.your_helpers)) }
         if (mine.isEmpty()) {

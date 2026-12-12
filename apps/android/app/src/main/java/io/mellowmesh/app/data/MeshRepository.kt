@@ -40,6 +40,8 @@ import io.mellowmesh.core.TaskGraph
 import io.mellowmesh.core.TaskPatch
 import io.mellowmesh.core.Team
 import io.mellowmesh.core.TeamMember
+import io.mellowmesh.core.Teamwork
+import io.mellowmesh.core.TeamworkModel
 import io.mellowmesh.core.WhoAmI
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -348,6 +350,7 @@ class MeshRepository(private val store: ConfigStore, private val scope: Coroutin
         _homeError.value = null
         _network.value = null
         _whoami.value = null
+        _teamwork.value = null
         _agents.value = id?.let { store.loadAgentsCache(it) }.orEmpty()
         _reachable.value = _machines.value.firstOrNull { it.machine.id == id }?.reachable
     }
@@ -453,6 +456,7 @@ class MeshRepository(private val store: ConfigStore, private val scope: Coroutin
         _whoami.value = null
         _home.value = null
         _network.value = null
+        _teamwork.value = null
         _agents.value = emptyList()
         _outbox.value = emptyList()
         _reachable.value = null
@@ -1032,6 +1036,39 @@ class MeshRepository(private val store: ConfigStore, private val scope: Coroutin
     }
 
     suspend fun updateTask(id: String, patch: TaskPatch): Task? = io { it.updateTask(id, patch) }
+
+    // ---- teamwork: how the helpers work together -----------------------------------
+
+    private val _teamwork = MutableStateFlow<TeamworkModel?>(null)
+    /** How the helpers of the machine in use work together; null until it was asked. */
+    val teamwork: StateFlow<TeamworkModel?> = _teamwork.asStateFlow()
+
+    /**
+     * Ask the machine in use who is around and how they work together.
+     * Never throws: a hub that cannot say (an older one, a refusal, an
+     * answer that cannot be read) gives the "not available" view. A hub
+     * that is only out of reach for a moment keeps what was on screen.
+     */
+    suspend fun refreshTeamwork() {
+        val c = client
+        if (c == null) {
+            _teamwork.value = Teamwork.UNAVAILABLE
+            return
+        }
+        val (peers, topology) = withContext(Dispatchers.IO) {
+            coroutineScope {
+                val p = async { runCatching { c.awarenessPeers() } }
+                val t = async { runCatching { c.awarenessTopology() } }
+                p.await() to t.await()
+            }
+        }
+        if (c !== client) return
+        val outOfReach = listOf(peers, topology).all {
+            (it.exceptionOrNull() as? MeshException)?.kind == MeshException.Kind.NETWORK
+        }
+        if (outOfReach && _teamwork.value?.available == true) return
+        _teamwork.value = Teamwork.build(peers.getOrNull(), topology.getOrNull())
+    }
 
     // ---- network -----------------------------------------------------------------
 

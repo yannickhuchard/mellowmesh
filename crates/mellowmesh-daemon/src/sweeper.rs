@@ -31,6 +31,7 @@ pub fn start(state: AppState) {
         loop {
             ticker.tick().await;
             release_expired_leases(&state).await;
+            crate::awareness::sweep_presence(&state).await;
             if last_purge.is_none_or(|t| t.elapsed() >= PURGE_EVERY) {
                 purge_expired_messages(&state);
                 revoke_expired_devices(&state);

@@ -540,4 +540,22 @@
     <string name="networks_door_mellow_body">From an AI app on one of your computers.</string>
     <string name="networks_changing">You are changing %1$s (through %2$s)</string>
     <string name="chats_new_mellow">New</string>
+    <!-- Teamwork: how the helpers work together -->
+    <string name="teamwork_title">Teamwork</string>
+    <string name="teamwork_subtitle">How your helpers work together</string>
+    <string name="teamwork_intro">A line joins two helpers that work together. Thicker means more.</string>
+    <string name="teamwork_on_machine">On %1$s</string>
+    <string name="teamwork_tap_hint">Tap a helper or a line to see why.</string>
+    <string name="teamwork_picture">Picture of %1$d helpers and %2$d lines between them. The lists below say the same in words.</string>
+    <string name="teamwork_missing">What is missing</string>
+    <string name="teamwork_nothing_missing">Nothing is missing right now.</string>
+    <string name="teamwork_groups">Groups</string>
+    <string name="teamwork_no_groups">No group yet. Helpers form a group when they work toward the same thing.</string>
+    <string name="teamwork_helpers">Helpers</string>
+    <string name="teamwork_needs">Needs</string>
+    <string name="teamwork_goals">Working toward</string>
+    <string name="teamwork_empty_title">No helpers yet</string>
+    <string name="teamwork_empty_body">When helpers join your network, you will see here who works with whom.</string>
+    <string name="teamwork_unavailable_title">Not available on this hub</string>
+    <string name="teamwork_unavailable_body">This hub cannot tell how its helpers work together. It may run an older MellowMesh, or it does not share this with your phone.</string>
 </resources>

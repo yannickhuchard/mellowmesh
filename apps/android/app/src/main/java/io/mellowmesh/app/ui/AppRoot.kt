@@ -80,6 +80,7 @@ import io.mellowmesh.app.ui.plaza.PlazaScreen
 import io.mellowmesh.app.ui.roadmap.RoadmapScreen
 import io.mellowmesh.app.ui.settings.SettingsScreen
 import io.mellowmesh.app.ui.shops.ShopsScreen
+import io.mellowmesh.app.ui.teamwork.TeamworkScreen
 import io.mellowmesh.app.ui.theme.Mesh
 import io.mellowmesh.app.ui.todo.TodoScreen
 import io.mellowmesh.app.ui.welcome.WelcomeScreen
@@ -111,6 +112,7 @@ object Routes {
     fun helper(id: String) = "helper/" + Uri.encode(id)
     fun board(scope: String) = "board/" + Uri.encode(scope)
     fun roadmap(scope: String) = "roadmap/" + Uri.encode(scope)
+    const val TEAMWORK = "teamwork"
     fun space(id: String) = "space/" + Uri.encode(id)
     fun team(id: String) = "team/" + Uri.encode(id)
     const val NEW_SPACE = "new"
@@ -288,6 +290,7 @@ private fun MainScaffold(
                         onHelper = { nav.navigate(Routes.helper(it)) },
                         onBoard = { nav.navigate(Routes.board("all")) },
                         onRoadmap = { nav.navigate(Routes.roadmap("all")) },
+                        onTeamwork = { nav.navigate(Routes.TEAMWORK) },
                         onNetwork = { nav.navigate(Routes.NETWORKS) },
                         onSettings = { nav.navigate(Routes.SETTINGS) },
                         onAddMachine = { nav.navigate(Routes.ADD_MACHINE) },
@@ -411,12 +414,16 @@ private fun MainScaffold(
                 composable("roadmap/{scope}", arguments = listOf(navArgument("scope") { type = NavType.StringType })) { entry ->
                     RoadmapScreen(scope = entry.arguments?.getString("scope") ?: "all", onBack = { nav.popBackStack() })
                 }
+                composable(Routes.TEAMWORK) {
+                    TeamworkScreen(onBack = { nav.popBackStack() })
+                }
                 composable(Routes.NETWORK) {
                     NetworkScreen(
                         onBack = { nav.popBackStack() },
                         onSpace = { nav.navigate(Routes.space(it)) },
                         onTeam = { nav.navigate(Routes.team(it)) },
                         onChat = { nav.navigate(Routes.conversation(it)) },
+                        onTeamwork = { nav.navigate(Routes.TEAMWORK) },
                     )
                 }
                 composable("space/{id}", arguments = listOf(navArgument("id") { type = NavType.StringType })) { entry ->

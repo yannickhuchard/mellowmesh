@@ -9,6 +9,12 @@
 //! the request — the daemon authenticates it exactly like a local request.
 
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+/// Request headers a relay passes on to the hub (lowercase). The hub checks
+/// the `mcp-*` ones against the request body (MCP 2026-07-28).
+pub const FORWARDED_HEADERS: &[&str] =
+    &["accept", "mcp-protocol-version", "mcp-method", "mcp-name"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -31,6 +37,16 @@ pub enum RelayFrame {
         authorization: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<String>,
+        /// The request's [`FORWARDED_HEADERS`], lowercase names. `None`
+        /// from a relay that predates them.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        headers: Option<BTreeMap<String, String>>,
+        /// Where an event-stream answer may be delivered: when the hub
+        /// answers with `text/event-stream`, it replies with a `Response`
+        /// marked `streaming` and sends the body as `StreamData` frames on
+        /// this id, then `StreamClose`. `None`: the relay cannot stream.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stream_id: Option<String>,
     },
     /// Daemon → relay: the response for a forwarded request.
     Response {
@@ -40,6 +56,10 @@ pub enum RelayFrame {
         content_type: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<String>,
+        /// The body follows as `StreamData` frames on the request's
+        /// `stream_id` (an event stream).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        streaming: bool,
     },
     /// Relay → daemon: a remote client opened a live subscription stream.
     /// The daemon opens a matching local WebSocket (the query carries the
@@ -72,6 +92,8 @@ mod tests {
             query: None,
             authorization: Some("Bearer mm_abc".to_string()),
             body: Some(r#"{"option_id":"yes"}"#.to_string()),
+            headers: None,
+            stream_id: None,
         };
         let json = serde_json::to_string(&frame).unwrap();
         assert!(json.contains(r#""type":"request""#));
@@ -83,5 +105,40 @@ mod tests {
             }
             _ => panic!("wrong variant"),
         }
+    }
+
+    #[test]
+    fn frames_from_an_older_peer_still_parse() {
+        // A relay or hub that predates headers and streaming.
+        let old: RelayFrame =
+            serde_json::from_str(r#"{"type":"request","id":"r","method":"GET","path":"/tasks"}"#)
+                .unwrap();
+        assert!(matches!(
+            old,
+            RelayFrame::Request {
+                headers: None,
+                stream_id: None,
+                ..
+            }
+        ));
+        let old: RelayFrame =
+            serde_json::from_str(r#"{"type":"response","id":"r","status":200}"#).unwrap();
+        assert!(matches!(
+            old,
+            RelayFrame::Response {
+                streaming: false,
+                ..
+            }
+        ));
+        // And a plain response does not mention streaming on the wire.
+        let json = serde_json::to_string(&RelayFrame::Response {
+            id: "r".into(),
+            status: 200,
+            content_type: None,
+            body: None,
+            streaming: false,
+        })
+        .unwrap();
+        assert!(!json.contains("streaming"));
     }
 }

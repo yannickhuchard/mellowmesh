@@ -1,5 +1,6 @@
 pub mod access;
 pub mod auth;
+pub mod awareness;
 pub mod cache;
 pub mod connect;
 pub mod email;

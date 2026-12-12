@@ -69,6 +69,7 @@ the four devices come from one shell.
 | Live events | One subscription, mapped to typed events (message, decision created/resolved, task claimed/reclaimed/completed, presence). |
 | MeshUI | Validation of declarative cards agents attach to messages. |
 | Graph | Deterministic layout of me → my helpers → rooms/people/organizations; the shells place it on the Plaza mall map (see the design language). |
+| Teamwork | How the helpers work together (the [awareness](awareness.md) roster and map): who can help whom and why, the groups that formed, what is missing, with a deterministic layout. Shown in the Windows and Android apps. |
 | Pairing | Parsing/validation of device-pairing QR codes. |
 
 The shells only render, animate, and integrate with the OS.

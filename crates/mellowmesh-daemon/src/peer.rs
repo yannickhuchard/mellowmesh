@@ -217,6 +217,11 @@ pub fn peer_topic_allowed(topic: &str) -> bool {
     if m("_system.registry.*", topic, true) {
         return true;
     }
+    // Presence of the peer's own agents (awareness): kept only for agents
+    // that do not sync on this hub.
+    if topic.eq_ignore_ascii_case("_system.presence.agent") {
+        return true;
+    }
     // Task lifecycle events describe the peer's own tasks.
     if crate::access::task_event(&topic.to_ascii_lowercase()).is_some() {
         return false;
@@ -250,6 +255,8 @@ mod tests {
     fn reserved_topics_are_not_accepted_from_peers() {
         assert!(peer_topic_allowed("_forum.general"));
         assert!(peer_topic_allowed("_system.registry.agent"));
+        assert!(peer_topic_allowed("_system.presence.agent"));
+        assert!(!peer_topic_allowed("_system.presence.other"));
         assert!(peer_topic_allowed("_system.registry.named_topic"));
         assert!(!peer_topic_allowed("_decision.d1.responded"));
         assert!(!peer_topic_allowed("_task.t1.reclaimed"));

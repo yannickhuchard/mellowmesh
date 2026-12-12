@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod auth;
+pub mod awareness;
 pub mod decision;
 pub mod e2e;
 pub mod mentions;

@@ -175,11 +175,20 @@ pub fn handle_publish(
                 if let Ok(agent) =
                     serde_json::from_str::<mellowmesh_core::agent::AgentRegistration>(&msg.body)
                 {
-                    let _ = state.store.register_agent(&agent);
-                    state.caches.agents.invalidate();
+                    // A peered hub speaks for its own agents only: what it
+                    // says about an agent that syncs here is ignored.
+                    let from_peer = crate::awareness::from_peer(&msg);
+                    if !(from_peer && crate::awareness::syncs_here(&state, &agent.id)) {
+                        let _ = state.store.register_agent(&agent);
+                        state.caches.agents.invalidate();
+                        crate::awareness::on_registered(&state, &agent);
+                    }
                 }
             }
         }
+        // Awareness: profiles shared by peered hubs, and the change signal
+        // for mailboxes and the task board.
+        crate::awareness::on_message(&state, &msg);
 
         // Parse mentions and route directed inbox copies. Visitor posts are
         // never routed into anyone's inbox.

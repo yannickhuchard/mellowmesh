@@ -68,6 +68,12 @@ class Report:
         return c
 
     def print(self):
+        # A console that cannot encode a character (cp1252 on Windows) must
+        # not stop the report.
+        try:
+            sys.stdout.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
         icon = {PASS: "PASS", FAIL: "FAIL", SKIP: "skip", ERROR: "ERR "}
         print("\n  MellowMesh Protocol Conformance\n  " + "-" * 62)
         for clause, ref, name, status, detail in self.rows:

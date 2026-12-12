@@ -448,6 +448,101 @@ data class PlatformsSnapshot(
     val platforms: List<PlatformInfo> = emptyList(),
 )
 
+// ---- how helpers work together (GET /awareness/peers, /awareness/topology) ---
+//
+// Every field has a default: a hub that leaves one out, or sends null, never
+// breaks the screen. All the text in these answers was written by other
+// parties (helpers and their owners): show it as plain text only.
+
+/** What a helper works toward. */
+@Serializable
+data class AwarenessGoal(
+    val text: String = "",
+    /** `low`, `medium` or `high`. */
+    val priority: String = "medium",
+    /** `active`, `paused` or `done`. */
+    val status: String = "active",
+)
+
+/** One helper as the hub describes it. */
+@Serializable
+data class AwarenessPeer(
+    val id: String = "",
+    val name: String = "",
+    val owner: String = "",
+    val mode: String = "",
+    /** `online`, `busy`, `idle`, `offline` or `unknown`. */
+    val presence: String = "unknown",
+    val offers: List<String> = emptyList(),
+    val needs: List<String> = emptyList(),
+    val goals: List<AwarenessGoal> = emptyList(),
+    val focus: List<String> = emptyList(),
+    val note: String? = null,
+    val awareness: Double = 0.0,
+    val reasons: List<String> = emptyList(),
+    val met: Boolean = false,
+)
+
+/** `GET /awareness/peers`: the helpers the caller may see. */
+@Serializable
+data class AwarenessPeers(
+    val protocol: String = "",
+    val revision: Long = 0,
+    val peers: List<AwarenessPeer> = emptyList(),
+)
+
+@Serializable
+data class TopologyNode(
+    val id: String = "",
+    val name: String = "",
+    val presence: String = "unknown",
+    val offers: Int = 0,
+    val goals: Int = 0,
+    val degree: Int = 0,
+)
+
+/** A tie between two helpers: how strong (0..1), of which kinds, and why. */
+@Serializable
+data class TopologyEdge(
+    val a: String = "",
+    val b: String = "",
+    val weight: Double = 0.0,
+    /** `complements`, `shares-goal`, `collaborates`, `follows`, `kin`. */
+    val kinds: List<String> = emptyList(),
+    val why: List<String> = emptyList(),
+)
+
+/** Helpers that belong together, and the words they share. */
+@Serializable
+data class TopologyCluster(
+    val id: Int = 0,
+    val members: List<String> = emptyList(),
+    val terms: List<String> = emptyList(),
+)
+
+/** Something the network lacks: `unserved-need`, `unserved-task` or `isolated`. */
+@Serializable
+data class TopologyGap(
+    val kind: String = "",
+    val subject: String = "",
+    /** The helper or the task concerned. */
+    val about: String = "",
+    val detail: String = "",
+)
+
+/** `GET /awareness/topology`: the ties between helpers, groups and what is missing. */
+@Serializable
+data class AwarenessTopology(
+    val protocol: String = "",
+    @SerialName("generated_at") val generatedAt: String? = null,
+    val nodes: List<TopologyNode> = emptyList(),
+    val edges: List<TopologyEdge> = emptyList(),
+    val clusters: List<TopologyCluster> = emptyList(),
+    /** Helpers whose absence would split a group. */
+    val bridges: List<String> = emptyList(),
+    val gaps: List<TopologyGap> = emptyList(),
+)
+
 /** A `payload` helper: the JSON object, or null. */
 internal fun JsonElement?.asObjectOrNull(): JsonObject? = this as? JsonObject
 

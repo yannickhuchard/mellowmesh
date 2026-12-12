@@ -1,5 +1,6 @@
 pub mod autostart;
 pub mod mcp;
+pub mod mcp_proto;
 pub mod sanitize;
 
 use futures_util::Stream;
@@ -1027,6 +1028,57 @@ impl MellowMeshClient {
             .await?
             .ensure("Who am I")?
             .json()
+    }
+
+    /// One sync of the awareness protocol: the agent's heartbeat and
+    /// profile going up, what changed around it coming down.
+    pub async fn awareness_sync(
+        &self,
+        request: &serde_json::Value,
+    ) -> anyhow::Result<serde_json::Value> {
+        self.send(Method::POST, "/awareness/sync", Some(request.clone()))
+            .await?
+            .ensure("Awareness sync")?
+            .json()
+    }
+
+    async fn awareness_get(
+        &self,
+        what: &str,
+        agent_id: Option<&str>,
+    ) -> anyhow::Result<serde_json::Value> {
+        let path = match agent_id.filter(|a| !a.is_empty()) {
+            Some(a) => format!("/awareness/{what}?agent_id={}", enc(a)),
+            None => format!("/awareness/{what}"),
+        };
+        self.send(Method::GET, &path, None)
+            .await?
+            .ensure("Awareness")?
+            .json()
+    }
+
+    /// What a plugin is told when it loads (hub-written).
+    pub async fn awareness_briefing(
+        &self,
+        agent_id: Option<&str>,
+    ) -> anyhow::Result<serde_json::Value> {
+        self.awareness_get("briefing", agent_id).await
+    }
+
+    /// The roster this client (or one of its agents) may see.
+    pub async fn awareness_peers(
+        &self,
+        agent_id: Option<&str>,
+    ) -> anyhow::Result<serde_json::Value> {
+        self.awareness_get("peers", agent_id).await
+    }
+
+    /// The ties of awareness, clusters, bridges and gaps of the network.
+    pub async fn awareness_topology(
+        &self,
+        agent_id: Option<&str>,
+    ) -> anyhow::Result<serde_json::Value> {
+        self.awareness_get("topology", agent_id).await
     }
 
     /// The network plus the spaces and teams this client may see.

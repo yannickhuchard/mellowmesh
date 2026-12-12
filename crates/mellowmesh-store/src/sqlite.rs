@@ -124,6 +124,21 @@ impl Store {
         )?;
 
         conn.execute(
+            "CREATE TABLE IF NOT EXISTS agent_profiles (
+                agent_id TEXT PRIMARY KEY,
+                profile TEXT NOT NULL,
+                rev INTEGER NOT NULL,
+                last_sync TEXT,
+                delivered_rev INTEGER NOT NULL DEFAULT 0,
+                first_rev INTEGER NOT NULL DEFAULT 0,
+                acked_at TEXT,
+                presence TEXT NOT NULL DEFAULT '',
+                home INTEGER NOT NULL DEFAULT 0
+            )",
+            [],
+        )?;
+
+        conn.execute(
             "CREATE TABLE IF NOT EXISTS tasks (
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,

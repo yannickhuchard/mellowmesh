@@ -7,50 +7,52 @@
 //! Notifications (messages without an `id`) are acknowledged with `202` and
 //! no body; batches are not supported.
 //!
+//! The endpoint is dual-era (`mellowmesh_client::mcp_proto`): a request
+//! carrying the 2026-07-28 metadata is served without a handshake, with
+//! its `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` headers checked
+//! against the body; anything else is served as before (`initialize`).
+//! A modern `subscriptions/listen` is answered with an event stream that
+//! tells the client when the awareness resources changed for its agent.
+//!
 //! Tool calls are dispatched through the shared `mellowmesh_client::mcp`
 //! module against the daemon's own loopback API, carrying the caller's
 //! bearer token — so scopes and decision integrity apply to remote MCP
 //! exactly as they do everywhere else.
 
+use crate::auth::AuthContext;
 use crate::state::AppState;
 use axum::{
     body::Bytes,
     extract::State,
-    http::{HeaderMap, StatusCode, Uri},
-    response::{IntoResponse, Response},
-    Json,
+    http::{HeaderMap, HeaderValue, StatusCode, Uri},
+    response::{
+        sse::{Event, KeepAlive, Sse},
+        IntoResponse, Response,
+    },
+    Extension, Json,
 };
-use mellowmesh_client::mcp::{handle_tool_call, list_tools_schema};
-use serde_json::{json, Value};
+use mellowmesh_client::mcp::Session;
+use mellowmesh_client::mcp_proto::{self, Call, Era, Incoming, Outcome};
+use serde_json::Value;
+use std::collections::VecDeque;
+use std::convert::Infallible;
+use std::time::{Duration, Instant};
 
-/// Protocol versions this server speaks, newest first.
-pub const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+/// A listen stream ends by itself after this long (the client listens
+/// again): a key revoked meanwhile stops being served.
+const LISTEN_MAX: Duration = Duration::from_secs(15 * 60);
+/// A listen stream looks at the network at least this often.
+const LISTEN_CHECK: Duration = Duration::from_secs(30);
+/// After a change, a listen stream waits this long for the changes that
+/// come with it before it says so.
+const LISTEN_SETTLE: Duration = Duration::from_millis(400);
 
-const PARSE_ERROR: i64 = -32700;
-const INVALID_REQUEST: i64 = -32600;
-const METHOD_NOT_FOUND: i64 = -32601;
-const INVALID_PARAMS: i64 = -32602;
-
-fn rpc_error(id: Value, code: i64, message: impl Into<String>) -> Response {
-    Json(json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "error": { "code": code, "message": message.into() }
-    }))
-    .into_response()
-}
-
-fn rpc_result(id: Value, result: Value) -> Response {
-    Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })).into_response()
-}
-
-/// Echo the client's requested protocol version when supported, otherwise
-/// answer with the newest version this server speaks.
-pub fn negotiate_protocol_version(requested: Option<&str>) -> &'static str {
-    requested
-        .and_then(|r| SUPPORTED_PROTOCOL_VERSIONS.iter().find(|v| **v == r))
-        .copied()
-        .unwrap_or(SUPPORTED_PROTOCOL_VERSIONS[0])
+fn respond(status: u16, body: Value) -> Response {
+    (
+        StatusCode::from_u16(status).unwrap_or(StatusCode::OK),
+        Json(body),
+    )
+        .into_response()
 }
 
 /// The caller's bearer token: the Authorization header, else `?token=`. The
@@ -74,105 +76,142 @@ fn caller_token(headers: &HeaderMap, uri: &Uri) -> Option<String> {
 
 pub async fn handle_mcp(
     State(state): State<AppState>,
+    Extension(ctx): Extension<AuthContext>,
     headers: HeaderMap,
     uri: Uri,
     body: Bytes,
 ) -> Response {
     let req: Value = match serde_json::from_slice(&body) {
         Ok(v) => v,
-        Err(e) => return rpc_error(Value::Null, PARSE_ERROR, format!("Parse error: {e}")),
-    };
-    if req.is_array() {
-        return rpc_error(
-            Value::Null,
-            INVALID_REQUEST,
-            "Batch requests are not supported",
-        );
-    }
-    let Some(obj) = req.as_object() else {
-        return rpc_error(
-            Value::Null,
-            INVALID_REQUEST,
-            "Request must be a JSON object",
-        );
-    };
-
-    // A message without an id is a notification: never answered.
-    let Some(id) = obj.get("id").cloned() else {
-        return StatusCode::ACCEPTED.into_response();
-    };
-    if !(id.is_string() || id.is_number()) {
-        return rpc_error(
-            Value::Null,
-            INVALID_REQUEST,
-            "id must be a string or number",
-        );
-    }
-    if obj.get("jsonrpc").and_then(|v| v.as_str()) != Some("2.0") {
-        return rpc_error(id, INVALID_REQUEST, "jsonrpc must be \"2.0\"");
-    }
-    let Some(method) = obj.get("method").and_then(|m| m.as_str()) else {
-        return rpc_error(id, INVALID_REQUEST, "method is required");
-    };
-    let params = obj.get("params").cloned().unwrap_or(Value::Null);
-
-    match method {
-        "initialize" => {
-            let requested = params.get("protocolVersion").and_then(|v| v.as_str());
-            rpc_result(
-                id,
-                json!({
-                    "protocolVersion": negotiate_protocol_version(requested),
-                    "capabilities": { "tools": {} },
-                    "serverInfo": { "name": "mellowmesh-mcp", "version": env!("CARGO_PKG_VERSION") }
-                }),
+        Err(e) => {
+            return respond(
+                200,
+                mcp_proto::error(
+                    Value::Null,
+                    mcp_proto::PARSE_ERROR,
+                    format!("Parse error: {e}"),
+                ),
             )
         }
-        "ping" => rpc_result(id, json!({})),
-        "tools/list" => rpc_result(id, json!({ "tools": list_tools_schema() })),
-        "tools/call" => {
-            let Some(tool_name) = params.get("name").and_then(|n| n.as_str()) else {
-                return rpc_error(id, INVALID_PARAMS, "params.name is required");
-            };
-            let args = match params.get("arguments") {
-                None | Some(Value::Null) => Value::Object(serde_json::Map::new()),
-                Some(a @ Value::Object(_)) => a.clone(),
-                Some(_) => {
-                    return rpc_error(id, INVALID_PARAMS, "params.arguments must be an object")
-                }
-            };
-
-            // Dispatch against our own loopback API with the caller's token,
-            // so the caller's scopes bound what the tools can do. Loopback
-            // (not `new`) so a MELLOWMESH_URL in the daemon's env can't bounce
-            // this back out through the relay. Clients are reused per caller.
-            let token = caller_token(&headers, &uri);
-            let client = state.caches.mcp_client(state.port, token.as_deref());
-
-            match handle_tool_call(&client, tool_name, args).await {
-                Ok(content) => rpc_result(id, json!({ "content": content, "isError": false })),
-                Err(e) => rpc_result(
-                    id,
-                    json!({
-                        "content": [{ "type": "text", "text": format!("Error executing tool: {e}") }],
-                        "isError": true
-                    }),
-                ),
-            }
+    };
+    let call = match mcp_proto::parse(&req) {
+        // A message without an id is a notification: never answered.
+        Incoming::Notification { .. } => return StatusCode::ACCEPTED.into_response(),
+        Incoming::Reject(response) => {
+            return respond(mcp_proto::http_status(&response, true), response)
         }
-        _ => rpc_error(id, METHOD_NOT_FOUND, format!("Method not found: {method}")),
+        Incoming::Call(call) => call,
+    };
+    let modern = call.era == Era::Modern;
+    if let Err(why) = mcp_proto::check_http_headers(&call, |name| {
+        headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    }) {
+        return respond(
+            400,
+            mcp_proto::error(call.id, mcp_proto::HEADER_MISMATCH, why),
+        );
+    }
+
+    // Dispatch against our own loopback API with the caller's token, so the
+    // caller's scopes bound what the tools can do. Loopback (not `new`) so
+    // a MELLOWMESH_URL in the daemon's env can't bounce this back out
+    // through the relay. Clients are reused per caller.
+    let token = caller_token(&headers, &uri);
+    let client = state.caches.mcp_client(state.port, token.as_deref());
+    // The agent this request speaks for is the one its key names.
+    let agent = ctx
+        .principal
+        .as_ref()
+        .filter(|p| p.kind == "agent")
+        .map(|p| p.id.clone());
+    let session = Session::new(agent.clone());
+
+    match mcp_proto::handle(&client, &session, call, false).await {
+        Outcome::Reply(response) => respond(mcp_proto::http_status(&response, modern), response),
+        Outcome::Subscribe(call) => listen(state, ctx, agent, call),
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// What a listen stream carries from one event to the next.
+struct Listening {
+    state: AppState,
+    ctx: AuthContext,
+    agent: Option<String>,
+    id: Value,
+    uris: Vec<String>,
+    changes: tokio::sync::watch::Receiver<u64>,
+    queue: VecDeque<Value>,
+    last: Option<String>,
+    started: Option<Instant>,
+    done: bool,
+}
 
-    #[test]
-    fn protocol_version_negotiation() {
-        assert_eq!(negotiate_protocol_version(Some("2025-03-26")), "2025-03-26");
-        assert_eq!(negotiate_protocol_version(Some("2024-11-05")), "2024-11-05");
-        assert_eq!(negotiate_protocol_version(Some("1999-01-01")), "2025-06-18");
-        assert_eq!(negotiate_protocol_version(None), "2025-06-18");
-    }
+/// Answer `subscriptions/listen`: acknowledge, then tell the client each
+/// time the network changed for its agent, until it closes the stream.
+fn listen(state: AppState, ctx: AuthContext, agent: Option<String>, call: Call) -> Response {
+    let uris = mcp_proto::live_uris(&mcp_proto::requested_uris(&call));
+    let changes = state.caches.awareness.watch();
+    let start = Listening {
+        state,
+        ctx,
+        agent,
+        id: call.id,
+        uris,
+        changes,
+        queue: VecDeque::new(),
+        last: None,
+        started: None,
+        done: false,
+    };
+    let stream = futures_util::stream::unfold(start, |mut st| async move {
+        loop {
+            if let Some(message) = st.queue.pop_front() {
+                let event = Event::default().event("message").data(message.to_string());
+                return Some((Ok::<Event, Infallible>(event), st));
+            }
+            if st.done {
+                return None;
+            }
+            let Some(started) = st.started else {
+                // First: the acknowledgement, and where the network stands.
+                st.started = Some(Instant::now());
+                st.last = crate::awareness::signature(&st.state, &st.ctx, st.agent.as_deref());
+                st.queue
+                    .push_back(mcp_proto::subscription_ack(&st.id, &st.uris));
+                continue;
+            };
+            if started.elapsed() >= LISTEN_MAX {
+                st.done = true;
+                st.queue.push_back(mcp_proto::subscription_end(&st.id));
+                continue;
+            }
+            if tokio::time::timeout(LISTEN_CHECK, st.changes.changed())
+                .await
+                .is_ok()
+            {
+                // One arrival moves the roster several times in a row
+                // (registration, profile, presence): say it once.
+                tokio::time::sleep(LISTEN_SETTLE).await;
+                st.changes.borrow_and_update();
+            }
+            let now = crate::awareness::signature(&st.state, &st.ctx, st.agent.as_deref());
+            if now != st.last {
+                st.last = now;
+                for uri in &st.uris {
+                    st.queue
+                        .push_back(mcp_proto::resource_updated(uri, Some(&st.id)));
+                }
+            }
+        }
+    });
+    let mut response = Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response();
+    response
+        .headers_mut()
+        .insert("x-accel-buffering", HeaderValue::from_static("no"));
+    response
 }

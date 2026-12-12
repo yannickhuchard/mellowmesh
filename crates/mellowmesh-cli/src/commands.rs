@@ -451,6 +451,106 @@ pub async fn run_agents(client: &MellowMeshClient) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `mellowmesh awareness [peers|topology|briefing]`: the awareness
+/// protocol as a person reads it.
+pub async fn run_awareness(
+    client: &MellowMeshClient,
+    view: &str,
+    as_agent: Option<&str>,
+    json: bool,
+) -> anyhow::Result<()> {
+    let value = match view {
+        "peers" => client.awareness_peers(as_agent).await?,
+        "topology" => client.awareness_topology(as_agent).await?,
+        "briefing" => client.awareness_briefing(as_agent).await?,
+        other => anyhow::bail!("Unknown view '{other}': use peers, topology or briefing"),
+    };
+    if json {
+        println!("{}", sanitize_text(&serde_json::to_string_pretty(&value)?));
+        return Ok(());
+    }
+    let text = |v: &serde_json::Value| sanitize_line(v.as_str().unwrap_or_default());
+    let list = |v: &serde_json::Value| -> String {
+        v.as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|x| sanitize_line(x.as_str().unwrap_or_default()))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default()
+    };
+    let items = |v: &serde_json::Value| v.as_array().cloned().unwrap_or_default();
+    match view {
+        "briefing" => println!(
+            "{}",
+            sanitize_text(value["text"].as_str().unwrap_or_default())
+        ),
+        "peers" => {
+            let rows: Vec<Vec<String>> = items(&value["peers"])
+                .iter()
+                .map(|p| {
+                    let goals = items(&p["goals"])
+                        .iter()
+                        .map(|g| text(&g["text"]))
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    vec![
+                        text(&p["id"]),
+                        text(&p["presence"]),
+                        list(&p["offers"]),
+                        list(&p["needs"]),
+                        goals,
+                    ]
+                })
+                .collect();
+            print_table(&["Agent", "Presence", "Offers", "Needs", "Goals"], &rows);
+        }
+        _ => {
+            let edges: Vec<Vec<String>> = items(&value["edges"])
+                .iter()
+                .map(|e| {
+                    vec![
+                        text(&e["a"]),
+                        text(&e["b"]),
+                        format!("{:.2}", e["weight"].as_f64().unwrap_or(0.0)),
+                        list(&e["kinds"]),
+                        list(&e["why"]),
+                    ]
+                })
+                .collect();
+            println!("Ties of awareness");
+            print_table(&["Agent", "Agent", "Weight", "Kind", "Why"], &edges);
+            for c in items(&value["clusters"]) {
+                println!(
+                    "\nCluster {} ({}): {}",
+                    c["id"],
+                    list(&c["terms"]),
+                    list(&c["members"])
+                );
+            }
+            let bridges = list(&value["bridges"]);
+            if !bridges.is_empty() {
+                println!("\nBridges: {bridges}");
+            }
+            let gaps = items(&value["gaps"]);
+            if !gaps.is_empty() {
+                println!("\nGaps");
+                for g in gaps {
+                    println!(
+                        "  [{}] {} ({}): {}",
+                        text(&g["kind"]),
+                        text(&g["subject"]),
+                        text(&g["about"]),
+                        text(&g["detail"])
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub async fn run_named_topic_register(
     client: &MellowMeshClient,
     name: String,

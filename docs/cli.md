@@ -63,6 +63,12 @@ mellowmesh tail "_project.claims-api.**"
 ```bash
 mellowmesh agent register agent://coder --owner human://yannick --capability code.write --capability code.review
 mellowmesh agents
+
+# Awareness: who is around and the shape of the network (see awareness.md)
+mellowmesh awareness                      # roster: presence, offers, needs, goals
+mellowmesh awareness topology             # ties, clusters, bridges, gaps
+mellowmesh awareness briefing --as agent://yannick/coder   # what that agent is told at load
+mellowmesh awareness peers --as agent://yannick/coder --json
 ```
 
 ## Task Lifecycle

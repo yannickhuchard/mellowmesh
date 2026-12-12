@@ -18,6 +18,12 @@ public sealed record TaskEvent(string TaskId, string Kind, MeshTask? Task, strin
 
 public sealed record AgentStatusEvent(string AgentPath, string Leaf, string? Status) : MeshEvent;
 
+/// <summary>
+/// The hub saw a helper arrive, leave or change pace
+/// (<c>_system.presence.*</c>, payload <c>{agent_id, status}</c>).
+/// </summary>
+public sealed record HelperPresenceEvent(string AgentId, string? Status) : MeshEvent;
+
 /// <summary>Something new in the thread of a group kept by the hub (<c>_group.&lt;id&gt;</c>).</summary>
 public sealed record GroupThreadEvent(string GroupId, Message Message) : MeshEvent;
 
@@ -82,6 +88,14 @@ public static class LiveEvents
                 var pl = m.Payload is { ValueKind: JsonValueKind.Object } r ? r : default;
                 return new AgentStatusEvent(string.Join('.', segs[1..^1]).ToLowerInvariant(), leaf, Str(pl, "status"));
             }
+        }
+        if (head == "_system" && segs.Length >= 2 && segs[1].ToLowerInvariant() == "presence")
+        {
+            var pl = m.Payload is { ValueKind: JsonValueKind.Object } r ? r : default;
+            var agent = Str(pl, "agent_id");
+            return string.IsNullOrWhiteSpace(agent) || agent.Length > 256
+                ? null
+                : new HelperPresenceEvent(agent.Trim(), Str(pl, "status"));
         }
         if (head == "_group" && segs.Length == 2 && segs[1].Length > 0)
         {

@@ -168,6 +168,8 @@ async fn run_link(
                             query,
                             authorization,
                             body,
+                            headers,
+                            stream_id,
                         } => {
                             let out = out_tx.clone();
                             // Only an absolute path on this hub may be
@@ -180,39 +182,47 @@ async fn run_link(
                                         status: 400,
                                         content_type: Some("text/plain".to_string()),
                                         body: Some("Invalid request path".to_string()),
+                                        streaming: false,
                                     })
                                     .await;
                                 continue;
                             }
                             let http = http.clone();
                             let base = base.clone();
-                            tokio::spawn(async move {
-                                let response = execute_local(
-                                    &http,
-                                    &base,
-                                    &method,
-                                    &path,
-                                    query.as_deref(),
-                                    authorization.as_deref(),
+                            let streams_map = streams.clone();
+                            let sid = stream_id.clone();
+                            next_generation += 1;
+                            let generation = next_generation;
+                            // As for a subscription bridge: hold the lock
+                            // across spawn + insert.
+                            let mut map = streams.lock().unwrap();
+                            let handle = tokio::spawn(async move {
+                                let request = LocalRequest {
+                                    method,
+                                    path,
+                                    query,
+                                    authorization,
                                     body,
-                                )
-                                .await;
-                                let frame = match response {
-                                    Ok((status, content_type, body)) => RelayFrame::Response {
-                                        id,
-                                        status,
-                                        content_type,
-                                        body,
-                                    },
-                                    Err(e) => RelayFrame::Response {
-                                        id,
-                                        status: 502,
-                                        content_type: Some("text/plain".to_string()),
-                                        body: Some(format!("Local forward failed: {e}")),
-                                    },
+                                    headers,
                                 };
-                                let _ = out.send(frame).await;
+                                answer_request(&http, &base, id, request, sid.as_deref(), &out)
+                                    .await;
+                                if let Some(sid) = sid {
+                                    let mut map = streams_map.lock().unwrap();
+                                    if map.get(&sid).is_some_and(|(g, _)| *g == generation) {
+                                        map.remove(&sid);
+                                    }
+                                }
                             });
+                            // An event-stream answer is stopped like a
+                            // subscription: by a `StreamClose` for its id.
+                            if let Some(sid) = stream_id {
+                                if let Some((_, old)) =
+                                    map.insert(sid, (generation, handle.abort_handle()))
+                                {
+                                    old.abort();
+                                }
+                            }
                         }
                         RelayFrame::StreamOpen { stream_id, query } => {
                             let out = out_tx.clone();
@@ -357,39 +367,179 @@ async fn run_stream_bridge(
     }
 }
 
+/// A request a relay forwarded for a remote client.
+struct LocalRequest {
+    method: String,
+    path: String,
+    query: Option<String>,
+    authorization: Option<String>,
+    body: Option<String>,
+    /// The client's forwarded headers; `None` from a relay that predates them.
+    headers: Option<std::collections::BTreeMap<String, String>>,
+}
+
+/// The request headers to replay locally besides `Authorization`: only the
+/// allow-listed ones, whatever the relay sent. A relay that predates them
+/// cannot carry the headers MCP 2026-07-28 requires, so for `/mcp` they are
+/// read from the body the client wrote.
+fn replayed_headers(request: &LocalRequest) -> Vec<(String, String)> {
+    match &request.headers {
+        Some(sent) => mellowmesh_core::relay::FORWARDED_HEADERS
+            .iter()
+            .filter_map(|name| Some((name.to_string(), sent.get(*name)?.clone())))
+            .collect(),
+        None if request.path == "/mcp" => request
+            .body
+            .as_deref()
+            .map(mellowmesh_client::mcp_proto::http_headers_for)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value))
+            .collect(),
+        None => Vec::new(),
+    }
+}
+
 async fn execute_local(
     http: &reqwest::Client,
     base: &str,
-    method: &str,
-    path: &str,
-    query: Option<&str>,
-    authorization: Option<&str>,
-    body: Option<String>,
-) -> anyhow::Result<(u16, Option<String>, Option<String>)> {
-    anyhow::ensure!(is_forwardable_path(path), "invalid request path");
-    let mut url = format!("{base}{path}");
-    if let Some(q) = query {
+    request: LocalRequest,
+) -> anyhow::Result<reqwest::Response> {
+    anyhow::ensure!(is_forwardable_path(&request.path), "invalid request path");
+    let mut url = format!("{base}{}", request.path);
+    if let Some(q) = &request.query {
         url = format!("{url}?{q}");
     }
-    let method = reqwest::Method::from_bytes(method.as_bytes())?;
+    let method = reqwest::Method::from_bytes(request.method.as_bytes())?;
     let mut req = http.request(method, &url);
-    if let Some(auth) = authorization {
+    for (name, value) in replayed_headers(&request) {
+        req = req.header(name, value);
+    }
+    if let Some(auth) = &request.authorization {
         req = req.header(reqwest::header::AUTHORIZATION, auth);
     }
-    if let Some(b) = body {
+    if let Some(b) = request.body {
         req = req
             .header(reqwest::header::CONTENT_TYPE, "application/json")
             .body(b);
     }
-    let resp = req.send().await?;
+    Ok(req.send().await?)
+}
+
+/// Run a forwarded request against the local API and send the answer up
+/// the link. An event-stream answer is passed on as it comes, on
+/// `stream_id`, until it ends or this task is stopped (`StreamClose`).
+async fn answer_request(
+    http: &reqwest::Client,
+    base: &str,
+    id: String,
+    request: LocalRequest,
+    stream_id: Option<&str>,
+    out: &tokio::sync::mpsc::Sender<RelayFrame>,
+) {
+    let plain = |id: String, status: u16, text: String| RelayFrame::Response {
+        id,
+        status,
+        content_type: Some("text/plain".to_string()),
+        body: Some(text),
+        streaming: false,
+    };
+    let resp = match execute_local(http, base, request).await {
+        Ok(resp) => resp,
+        Err(e) => {
+            let _ = out
+                .send(plain(id, 502, format!("Local forward failed: {e}")))
+                .await;
+            return;
+        }
+    };
     let status = resp.status().as_u16();
     let content_type = resp
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
-    let text = resp.text().await.ok();
-    Ok((status, content_type, text))
+    let is_stream = content_type
+        .as_deref()
+        .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("text/event-stream"));
+    if !is_stream {
+        let body = resp.text().await.ok();
+        let _ = out
+            .send(RelayFrame::Response {
+                id,
+                status,
+                content_type,
+                body,
+                streaming: false,
+            })
+            .await;
+        return;
+    }
+    let Some(stream_id) = stream_id else {
+        // Never buffer a stream that does not end: say why instead.
+        let _ = out
+            .send(plain(
+                id,
+                501,
+                "This relay cannot carry an event stream. Update the relay, or ask again without one."
+                    .to_string(),
+            ))
+            .await;
+        return;
+    };
+    if out
+        .send(RelayFrame::Response {
+            id,
+            status,
+            content_type,
+            body: None,
+            streaming: true,
+        })
+        .await
+        .is_err()
+    {
+        return;
+    }
+    pump_event_stream(resp, stream_id, out).await;
+    let _ = out
+        .send(RelayFrame::StreamClose {
+            stream_id: stream_id.to_string(),
+        })
+        .await;
+}
+
+/// Pass a response body on as text frames, never cutting a character in two.
+async fn pump_event_stream(
+    mut resp: reqwest::Response,
+    stream_id: &str,
+    out: &tokio::sync::mpsc::Sender<RelayFrame>,
+) {
+    let mut pending: Vec<u8> = Vec::new();
+    while let Ok(Some(chunk)) = resp.chunk().await {
+        pending.extend_from_slice(&chunk);
+        let valid = match std::str::from_utf8(&pending) {
+            Ok(_) => pending.len(),
+            // Not text at all: stop.
+            Err(e) if e.error_len().is_some() => break,
+            // A character continues in the next chunk.
+            Err(e) => e.valid_up_to(),
+        };
+        if valid == 0 {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&pending[..valid]).into_owned();
+        pending.drain(..valid);
+        if out
+            .send(RelayFrame::StreamData {
+                stream_id: stream_id.to_string(),
+                text,
+            })
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
 }
 
 #[cfg(test)]

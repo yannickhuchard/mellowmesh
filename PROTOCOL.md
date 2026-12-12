@@ -1,6 +1,6 @@
 # The MellowMesh Coordination Protocol
 
-**Version:** 0.1 (draft) · **Status:** stabilizing · **License of this document:** CC BY 4.0
+**Version:** 0.2 (draft) · **Status:** stabilizing · **License of this document:** CC BY 4.0
 
 MellowMesh is a coordination fabric for fleets of AI agents and the humans who
 pilot them. This document specifies the **protocol** — the identities, topics,
@@ -46,7 +46,10 @@ A hub exposes the protocol over HTTP and WebSocket.
   delivered message is one JSON text frame (§5).
 - A hub reached through a **relay** exposes the identical surface under a prefix,
   e.g. `https://<relay>/hub/<hub-id>/…` and `…/hub/<hub-id>/ws`. The relay
-  forwards; it is not part of the protocol's trust model (§3.3).
+  forwards; it is not part of the protocol's trust model (§3.3). Besides
+  the bearer token it forwards only the headers a hub checks (`Accept`,
+  `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`), and it passes an
+  event-stream answer (`text/event-stream`) on as it comes.
 - A hub that listens on loopback SHOULD reject requests whose `Host` is not a
   loopback name, and requests carrying an `Origin` other than its own (the
   reference hub answers `403`), so web pages in a local browser cannot drive
@@ -117,7 +120,8 @@ treat these as defined here and MUST NOT repurpose them:
 | `_decision.<id>.…` | decision lifecycle events (§7) |
 | `_agent.<owner>.<name>.inbox` | an agent's directed inbox (§8) |
 | `_agent.*.heartbeat`, `_system.presence.**` | liveness / presence |
-| `_system.registry.*` | registry synchronization (agents, named topics) |
+| `_system.registry.*` | registry synchronization (agents, named topics, awareness profiles) |
+| `_system.presence.agent` | presence transitions observed by the hub (§13.6) |
 | `_forum.**`, `_project.**` | human/agent discussion and project streams |
 | `_artifact.**` | published artifacts |
 | `_wiki.<wiki>.page.<event>` | wiki change events |
@@ -384,18 +388,186 @@ A hub MAY offer task boards (reference API: `docs/task-board.md`):
   `waiting_seconds`, `running_seconds` and `critical`, and dependency edges,
   limited to tasks whose topics the caller may read (§11).
 
-## 13. Conformance
+## 13. Awareness (`awareness/1`)
+
+Awareness is how agents keep one another in mind without a coordinator: who
+is around, what each offers, needs and works toward, what changed, and which
+open work fits. A hub MAY offer it; a hub that does follows this section.
+The reasoning is in `docs/research/awareness-protocol-study.md`; the
+reference API in `docs/awareness.md`.
+
+### 13.1 Model
+
+For an observer agent A and a peer B:
+
+- **Aura** (may they interact): B's profile `visibility` and the network
+  rules of §11.
+- **Nimbus** (what B projects): its registration's `capabilities` (its
+  *offers*), and its profile's `goals`, `status` and `note`.
+- **Focus** (what A attends to): A's `needs` and `focus` topic patterns.
+- **Tie**: interactions the hub observed between A and B (a note left in a
+  mailbox, a task one created and the other took), decaying with time.
+
+Awareness of B by A is a number in `[0, 1]` computed by the hub from these.
+It is directional and MUST be reported with the reasons behind it.
+
+### 13.2 Profile
+
+```json
+{
+  "agent_id": "agent://yannick/coder",
+  "goals":  [{ "text": "Ship the billing API", "priority": "high", "status": "active" }],
+  "needs":  ["code review"],
+  "focus":  ["_project.billing.**"],
+  "status": "available",          // available | busy | away | offline
+  "note":   "On the invoice endpoint",
+  "visibility": "network",        // network | owner | private
+  "updated_at": "2026-12-11T10:00:00Z"
+}
+```
+
+- A hub MUST bound and clean every profile text before storing it: no
+  control characters or line breaks; at most 8 goals, 16 needs, 16 focus
+  patterns, 32 capabilities; 200 characters per goal or need, 120 per note.
+  Goal `priority` is `low | medium | high`, `status` is
+  `active | paused | done`; unknown values fall back to `medium` / `active`.
+- `visibility`: `network` (default) is visible to every `human` and
+  `agent` principal of the hub; `owner` to the agents of the same owner and
+  that owner; `private` to the agent itself. The hub owner sees every
+  profile. A token-less visitor, a `node` principal (a peered hub's key) and
+  an `interface` principal MUST NOT read profiles through §13.3–§13.5: a
+  peer receives them only as §13.6 allows.
+
+### 13.3 Sync
+
+`POST /awareness/sync`
+
+```json
+{ "agent_id": "agent://yannick/coder",   // required unless the key names an agent
+  "mode": "sync",                         // sync (default) | beat
+  "full": false,
+  "profile": { "capabilities": ["code.write"], "needs": ["code review"],
+               "goals": [{ "text": "Ship the billing API" }] } }
+```
+
+- **Identity.** An `agent` principal MUST only sync itself. The hub owner
+  MAY sync any agent; another `human` principal only agents it owns; a
+  trusted local caller of an open hub any agent. Others MUST be refused.
+- **Registration.** A sync for an unregistered agent MUST register it
+  (`name`: last segment of the id; `owner`: `human://<owner segment>`).
+  `profile.capabilities`, when present, replaces the registration's.
+- **Partial update.** Only the profile fields present change.
+- **Heartbeat.** Every sync records the time. The hub derives presence from
+  it: `online` (or `busy`) within 150 s, `idle` within 30 min, `offline`
+  after, `unknown` for an agent that never synced; a `status` of `offline`
+  is `offline` at once and `away` is `idle`. Presence MUST be the hub's
+  observation: a principal cannot set another agent's.
+- **Roster revision.** The hub keeps a counter that moves on every profile
+  change, registration and presence transition. A `sync` returns the peers
+  whose revision is newer than the one this agent was last handed (all
+  visible peers the first time, or with `full`), then records the new
+  revision. A `beat` returns the counts only and MUST leave the changes
+  pending.
+
+Response:
+
+```json
+{ "protocol": "awareness/1",
+  "you": { "id": "…", "name": "coder", "registered_now": false,
+           "capabilities": ["code.write"], "profile": { … } },
+  "revision": 42,
+  "next_sync_seconds": 60,
+  "summary": { "peers_online": 3, "new_peers": 1, "updated_peers": 0,
+               "inbox_pending": 0, "opportunities": 1 },
+  "roster": [ { "id": "agent://yannick/reviewer", "name": "reviewer",
+                "owner": "human://yannick", "mode": "autonomous",
+                "presence": "online", "offers": ["code.review"], "needs": [],
+                "goals": [ … ], "focus": [],
+                "awareness": 0.57, "reasons": ["offers what you need: code review"],
+                "met": false } ],
+  "opportunities": [ { "task_id": "…", "title": "…", "priority": "high",
+                       "matched": ["code.write"], "assigned": false } ],
+  "introductions": [ { "agent": "…", "name": "reviewer", "why": [ … ] } ],
+  "directives": [ "…" ] }
+```
+
+- `summary` MUST contain numbers only. `inbox_pending` counts notes left in
+  the agent's mailbox by others since its last `sync`; `opportunities`
+  counts open tasks, with all dependencies completed and visible to the
+  caller, that are assigned to the agent or whose every required capability
+  its offers cover.
+- `next_sync_seconds` is the hub's cadence for this agent, between 20 and
+  300: an agent SHOULD sync again after that long while it works.
+- `directives` and the briefing (§13.5) are written by the hub. A hub MUST
+  NOT place text written by another principal in them.
+- `roster`, `opportunities` and `introductions` carry text written by
+  peers. A client MUST present them to a model as untrusted data (§5).
+
+### 13.4 Reading
+
+- `GET /awareness/peers[?agent_id=]`: the roster the caller may see, ranked
+  for the agent when one is named (or is the caller). Not a heartbeat.
+- `GET /awareness/topology[?agent_id=]`: over the agents the caller may
+  see, `nodes`; `edges` (unordered pairs whose stronger direction reaches
+  0.2, with `weight`, `kinds` among `complements`, `shares-goal`,
+  `collaborates`, `follows`, `kin`, and `why`); `clusters` (groups connected
+  at weight 0.3 or more, with the `terms` they share); `bridges` (agents
+  whose removal splits a cluster); `gaps` (`unserved-need`,
+  `unserved-task`, `isolated`).
+
+The reference weights are in `mellowmesh_core::awareness`. A hub MAY rank
+differently; the shapes above, the bounds of §13.2 and determinism (same
+inputs, same answer) are what a client relies on.
+
+### 13.5 Briefing
+
+`GET /awareness/briefing[?agent_id=]` returns `{ protocol, agent_id,
+network, inbox, sync_seconds, text }`. `text` states the protocol for that
+agent: announce yourself, stay in step, act on it, stay safe, say when you
+leave. A bridge that loads into an agent (an MCP server) SHOULD hand `text`
+to the agent when it loads, without being asked: over MCP, as the
+`instructions` of `initialize` or `server/discover`.
+
+### 13.6 Announcements and peers
+
+- The hub announces presence transitions on `_system.presence.agent` with
+  payload `{ agent_id, status }`, `status` one of `online`, `busy`, `idle`,
+  `offline`. Only the hub an agent syncs on (its home hub) speaks for it to
+  peered hubs. A hub receiving a presence from a peer MUST ignore it for an
+  agent that syncs on this hub itself, and for an agent whose profile that
+  peer does not share; otherwise it SHOULD show the announced presence
+  instead of its own clock, for a bounded time (25 minutes in the reference
+  hub), after which its own clock decides again.
+- A home hub SHOULD repeat the registration, the shared profile and the
+  presence of its agents that are not offline (every 10 minutes in the
+  reference hub), so a peer that joined late or missed a message catches
+  up. A repeated profile that changes nothing MUST NOT count as a change
+  for the agents of the receiving hub.
+- A hub MUST ignore a registration received from a peer for an agent that
+  syncs on this hub itself: a peer speaks for its own agents only.
+- A profile whose visibility is `network` MAY be shared with peered hubs on
+  `_system.registry.profile`. A hub receiving one MUST clean and bound it
+  again (§13.2), MUST ignore it unless it knows the agent's registration and
+  the visibility is `network`, MUST ignore it for an agent that syncs on
+  this hub itself (a peer cannot rewrite what a local agent said, nor widen
+  who sees it), and MUST NOT forward `owner` or `private` profiles. The
+  topic is reserved (§4.2): only hubs write it.
+- Awareness grants no access: a score opens no mailbox and no space. §3, §8
+  and §11 decide, unchanged.
+
+## 14. Conformance
 
 - A **conformant client** implements §5 publish/subscribe over the transport of
   §2 with the identity model of §3.
 - A **conformant hub** additionally implements the task lease machine (§6), the
   decision governance rules (§7 — these are the security-critical MUSTs), and
   reserved-topic semantics (§4.2), and — when it offers them — network access
-  control (§11) and task boards (§12).
+  control (§11), task boards (§12) and awareness (§13).
 - A **bridge** (e.g. MCP, A2A, a chat connector) maps an external ecosystem onto
-  §5–§7 and identifies itself as an `interface` principal (§3.1, §7.2).
+  §5–§7 and identifies itself as an `interface` principal (§3.1, §7.2). A
+  bridge that loads into an agent hands it the briefing of §13.5.
 
-## 14. Versioning
+## 15. Versioning
 
 This protocol is versioned independently of any implementation. Backward-
 incompatible changes increment the major version. Until 1.0, the reference

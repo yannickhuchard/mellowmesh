@@ -55,6 +55,9 @@ mellowmesh --port 45000 status
 | `MELLOWMESH_RETENTION` | Global retention override for topics that match no per-topic policy rule (e.g. `30d`, `12h`, `forever`). | default policy (`7d`) |
 | `MELLOWMESH_SWEEP_INTERVAL_SECS` | Interval of the background sweep that releases expired task-claim leases. Retention purges run on the same loop, at most hourly. | `10` |
 | `MELLOWMESH_TOKEN` | Bearer token used by the CLI, Rust client, and MCP server to authenticate against the daemon. See [security](security.md). | unset (anonymous) |
+| `MELLOWMESH_AGENT` | The agent a stdio MCP server (`mellowmesh mcp`) speaks for, e.g. `agent://you/claude-code`: it is briefed by name at load and kept present on the network. See [awareness](awareness.md). | the token's agent, else given by the agent in `awareness_sync` |
+| `MELLOWMESH_AWARENESS_POLL_SECS` | Seconds between two heartbeats (and looks at the network) of a stdio MCP server, 2 to 600. | `30` |
+| `MELLOWMESH_AWARENESS_REPEAT_SECS` | Seconds between two repeats, to peered hubs, of the registration, shared profile and presence of the agents that sync on this hub. A peered hub believes a presence for 25 minutes, so keep it well under that. | `600` |
 | `MELLOWMESH_LISTEN` | Interface address the daemon listens on (same as `--listen`). A non-loopback address requires `--require-auth`. | `127.0.0.1` |
 | `MELLOWMESH_PUBLIC_HOSTS` | Comma-separated extra `Host` names (`host` or `host:port`) the daemon answers to, e.g. a LAN address or a tunnel name (same as repeated `--public-host`). Requests naming one are **remote**: never trusted as local callers. See [network](network.md). | unset |
 | `MELLOWMESH_REQUIRE_AUTH` | Set to `1` to require a valid token on every request (same as `mellowmeshd --require-auth`). | unset (open mode) |
