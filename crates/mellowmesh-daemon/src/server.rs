@@ -60,6 +60,10 @@ pub fn create_router(state: AppState) -> Router {
             post(handlers::decision::respond_decision),
         )
         .route(
+            "/decisions/:id/withdraw",
+            post(handlers::decision::withdraw_decision),
+        )
+        .route(
             "/identity-mappings",
             post(handlers::identity::create_mapping).get(handlers::identity::list_mappings),
         )
@@ -931,7 +935,9 @@ mod tests {
 
     fn approve_reject_decision(id: &str, created_by: &str, decider: &str) -> serde_json::Value {
         serde_json::json!({
-            "id": id, "title": "Ship?", "question": "Ship it?",
+            // One title per decision: the hub folds an open request asking
+            // the same decider under the same title into the first one.
+            "id": id, "title": format!("Ship {id}?"), "question": "Ship it?",
             "created_by": created_by, "required_decider": decider,
             "status": "requested",
             "options": [
@@ -1897,7 +1903,7 @@ mod tests {
         // and the code can never silently drift apart again.
         assert_eq!(
             tools.len(),
-            38,
+            39,
             "MCP tool count changed — update README.md and docs/mcp.md to match"
         );
 

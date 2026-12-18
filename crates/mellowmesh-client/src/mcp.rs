@@ -45,6 +45,8 @@ const READ_TOOLS: &[&str] = &[
     "list_agents",
     "list_tasks",
     "list_decisions",
+    // Its result names the other open decisions and their titles.
+    "create_decision",
     "get_network",
     "get_context",
     "list_traces",
@@ -446,7 +448,7 @@ fn base_tools_schema() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "claim_task",
-            "description": "Claim a task for an agent. Claims carry a lease (default 600s) that is renewed every time the agent publishes progress; if the lease expires without a heartbeat the daemon releases the task back to open so other agents can pick it up.",
+            "description": "Claim a task for an agent. Claims carry a lease (default 600s) that is renewed every time the agent publishes progress or an artifact linked to the task; if the lease expires without a heartbeat the daemon releases the task back to open so other agents can pick it up. Until someone else claims it, the agent whose lease lapsed may still complete it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -468,7 +470,7 @@ fn base_tools_schema() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "complete_task",
-            "description": "Complete a task.",
+            "description": "Complete a task you hold. If your lease lapsed and nobody claimed the task since, you may still complete it.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -482,7 +484,7 @@ fn base_tools_schema() -> Vec<serde_json::Value> {
         }),
         serde_json::json!({
             "name": "create_decision",
-            "description": "Create a decision request for a human to answer. Agents cannot answer decisions; wait for the human's response (via list_decisions or the `_decision.*` topics). Give each option an `outcome` of approve or reject if the answer should resolve the decision to `approved` / `rejected`; plain-string options and `neutral` outcomes resolve it to `answered`.",
+            "description": "Create a decision request for a human to answer. Agents cannot answer decisions; wait for the human's response (via list_decisions or the `_decision.*` topics). If an open decision already asks the same decider under the same title, the hub returns that one instead of a copy. Give each option an `outcome` of approve or reject if the answer should resolve the decision to `approved` / `rejected`; plain-string options and `neutral` outcomes resolve it to `answered`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -532,6 +534,24 @@ fn base_tools_schema() -> Vec<serde_json::Value> {
                     }
                 },
                 "required": ["title", "question", "created_by", "decider", "options"]
+            }
+        }),
+        serde_json::json!({
+            "name": "withdraw_decision",
+            "description": "Take back a decision request you filed that nobody answered yet, for example when another open decision already asks the human the same thing. Withdrawing answers nothing; it only removes your request from the human's queue.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "decision_id": {
+                        "type": "string",
+                        "description": "The decision to withdraw"
+                    },
+                    "agent_id": {
+                        "type": "string",
+                        "description": "Your agent URI (the proposer)"
+                    }
+                },
+                "required": ["decision_id", "agent_id"]
             }
         }),
         serde_json::json!({
@@ -1491,7 +1511,13 @@ async fn run_tool(
                 response_timestamp: None,
                 responded_by: None,
             };
-            client.create_decision(&decision).await?;
+            let kept = client.create_decision(&decision).await?;
+            if kept.id != decision.id {
+                return text_block(format!(
+                    "No new decision: {} already asks {} the same thing (\"{}\", filed by {}). Follow that one; do not file another.",
+                    kept.id, kept.required_decider, kept.title, kept.created_by
+                ));
+            }
             if let Some(task_id) = args
                 .get("task_id")
                 .and_then(|t| t.as_str())
@@ -1508,10 +1534,43 @@ async fn run_tool(
                     ));
                 }
             }
-            text_block(format!(
-                "Decision request proposed with ID: {}",
-                decision.id
-            ))
+            // Peers may have asked the same human something close under
+            // another title; show them so a duplicate can be withdrawn.
+            let others: Vec<String> = client
+                .list_decisions()
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|d| {
+                    d.id != decision.id
+                        && d.is_open()
+                        && d.required_decider == decision.required_decider
+                })
+                .take(5)
+                .map(|d| format!("- {} \"{}\" (by {})", d.id, d.title, d.created_by))
+                .collect();
+            if others.is_empty() {
+                text_block(format!(
+                    "Decision request proposed with ID: {}",
+                    decision.id
+                ))
+            } else {
+                text_block(format!(
+                    "Decision request proposed with ID: {}\nOther open decisions awaiting {}:\n{}\nIf one of them already asks the same thing, withdraw yours with withdraw_decision.",
+                    decision.id,
+                    decision.required_decider,
+                    others.join("\n")
+                ))
+            }
+        }
+        "withdraw_decision" => {
+            let decision_id = args
+                .get("decision_id")
+                .and_then(|d| d.as_str())
+                .ok_or_else(|| anyhow::anyhow!("Missing decision_id"))?;
+            let agent_id = args.get("agent_id").and_then(|a| a.as_str());
+            client.withdraw_decision(decision_id, agent_id).await?;
+            text_block(format!("Decision {decision_id} withdrawn"))
         }
         "list_decisions" => {
             let decisions = client.list_decisions().await?;
@@ -1731,7 +1790,7 @@ mod tests {
     #[test]
     fn respond_decision_is_not_an_agent_tool() {
         let tools = list_tools_schema();
-        assert_eq!(tools.len(), 38);
+        assert_eq!(tools.len(), 39);
         assert!(tools.iter().all(|t| t["name"] != "respond_decision"));
     }
 

@@ -53,6 +53,24 @@ pub fn parse_mentions(
     let mut i = 0;
 
     while i < chars.len() {
+        // 0. A mention that is already a link, `[@Name](uri)` or
+        //    `[#Name](uri)`, is kept as written: agents often quote a body the
+        //    hub resolved earlier, and resolving it again would nest links.
+        //    It still counts as a mention when its target is known.
+        if let Some((end, target)) = resolved_link_at(&chars, i) {
+            result.extend(&chars[i..end]);
+            let known = sorted_agents.iter().any(|a| a.id == target)
+                || owners.contains(&target)
+                || sorted_topics
+                    .iter()
+                    .any(|t| target.strip_prefix("topic://") == Some(t.topic.as_str()));
+            if known && !mentions.contains(&target) {
+                mentions.push(target);
+            }
+            i = end;
+            continue;
+        }
+
         if chars[i] == '@' && i + 1 < chars.len() {
             // A. Check for bracketed syntax first: @[Name]
             if chars[i + 1] == '[' {
@@ -188,6 +206,36 @@ fn find_closing_bracket(chars: &[char], start: usize) -> Option<usize> {
         .iter()
         .position(|&c| c == ']')
         .map(|idx| start + idx)
+}
+
+/// Longest link target accepted in an already resolved mention.
+const MAX_LINK_TARGET_CHARS: usize = 256;
+
+/// When `[@Name](target)` or `[#Name](target)` starts at `start`, returns
+/// the index just past its `)` and the target. Both lookaheads are bounded,
+/// so scanning stays linear in the body length.
+fn resolved_link_at(chars: &[char], start: usize) -> Option<(usize, String)> {
+    if chars.get(start) != Some(&'[') || !matches!(chars.get(start + 1), Some('@' | '#')) {
+        return None;
+    }
+    let close = find_closing_bracket(chars, start + 2)?;
+    if close == start + 2 || chars.get(close + 1) != Some(&'(') {
+        return None;
+    }
+    let target_start = close + 2;
+    let end = chars
+        .len()
+        .min(target_start.saturating_add(MAX_LINK_TARGET_CHARS + 1));
+    let paren = chars
+        .get(target_start..end)?
+        .iter()
+        // Topic targets may hold spaces (`topic://_forum.games.mario galaxy`).
+        .position(|&c| c == ')' || c == '\n')
+        .map(|idx| target_start + idx)?;
+    if paren == target_start || chars[paren] != ')' {
+        return None;
+    }
+    Some((paren + 1, chars[target_start..paren].iter().collect()))
 }
 
 /// The lowercase form of a single character (at most three chars; unused
@@ -480,6 +528,47 @@ mod tests {
         // Within the window, surrounding whitespace is still trimmed.
         let (out, uris) = parse_mentions("@[  Hermes  ] hi", &agents, &[]);
         assert_eq!(out, "[@Hermes](agent://yannick/hermes) hi");
+        assert_eq!(uris, vec!["agent://yannick/hermes"]);
+    }
+
+    #[test]
+    fn test_resolved_mentions_are_not_wrapped_again() {
+        let agents = mock_agents();
+        let topics = mock_topics();
+        // A body the hub already resolved, quoted back by an agent.
+        let (once, uris) = parse_mentions(
+            "Ping @Hermes and @yannick in #General and #Mario Galaxy.",
+            &agents,
+            &topics,
+        );
+        assert_eq!(uris.len(), 4);
+        let (twice, uris_again) = parse_mentions(&once, &agents, &topics);
+        assert_eq!(twice, once);
+        assert_eq!(uris_again, uris);
+
+        // A resolved link next to a plain mention: only the plain one changes.
+        let (body, uris) = parse_mentions(
+            "[@Hermes](agent://yannick/hermes) and @Claude Cowork",
+            &agents,
+            &[],
+        );
+        assert_eq!(
+            body,
+            "[@Hermes](agent://yannick/hermes) and [@Claude Cowork](agent://yannick/claude-cowork)"
+        );
+        assert_eq!(
+            uris,
+            vec!["agent://yannick/hermes", "agent://yannick/claude-cowork"]
+        );
+
+        // A link to an unknown target is kept as written and mentions nobody.
+        let (body, uris) = parse_mentions("see [@Hermes](https://example.com)", &agents, &[]);
+        assert_eq!(body, "see [@Hermes](https://example.com)");
+        assert!(uris.is_empty());
+
+        // A bracket that is not a link still resolves the mention inside it.
+        let (body, uris) = parse_mentions("[@Hermes] hi", &agents, &[]);
+        assert_eq!(body, "[[@Hermes](agent://yannick/hermes)] hi");
         assert_eq!(uris, vec!["agent://yannick/hermes"]);
     }
 

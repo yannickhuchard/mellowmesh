@@ -631,14 +631,36 @@ impl MellowMeshClient {
         Ok(())
     }
 
-    pub async fn create_decision(&self, decision: &Decision) -> anyhow::Result<()> {
+    /// File a decision request. Returns the decision the hub keeps: when an
+    /// open decision already asks the same decider the same thing, that one
+    /// comes back (its id differs from `decision.id`) and no copy is made.
+    pub async fn create_decision(&self, decision: &Decision) -> anyhow::Result<Decision> {
         self.send(
             Method::POST,
             "/decisions",
             Some(serde_json::to_value(decision)?),
         )
         .await?
-        .ensure("Decision creation")?;
+        .ensure("Decision creation")?
+        .json()
+    }
+
+    /// Take back a decision request nobody answered yet (the proposer, the
+    /// decider or the hub owner). `by` names the caller for token-less local
+    /// clients in open mode; a token always wins.
+    pub async fn withdraw_decision(
+        &self,
+        decision_id: &str,
+        by: Option<&str>,
+    ) -> anyhow::Result<()> {
+        let payload = serde_json::json!({ "by": by });
+        self.send(
+            Method::POST,
+            &format!("/decisions/{}/withdraw", path_segment(decision_id)?),
+            Some(payload),
+        )
+        .await?
+        .ensure("Withdraw decision")?;
         Ok(())
     }
 

@@ -203,7 +203,8 @@ impl Store {
                  status = CASE WHEN claimed_by = ?2 AND status = 'in_progress' THEN 'in_progress' ELSE 'claimed' END,
                  claimed_at = CASE WHEN claimed_by = ?2 AND claimed_at IS NOT NULL THEN claimed_at ELSE ?5 END,
                  started_at = CASE WHEN claimed_by = ?2 THEN started_at ELSE NULL END,
-                 claimed_by = ?2, lease_seconds = ?3, claim_expires_at = ?4
+                 claimed_by = ?2, lease_seconds = ?3, claim_expires_at = ?4,
+                 released_from = NULL
              WHERE id = ?1 AND (
                  status = 'open'
                  OR claimed_by = ?2
@@ -250,8 +251,11 @@ impl Store {
     }
 
     /// Release every claimed task whose lease expired before `now`. Each
-    /// released task returns to `open` with its claim cleared. Returns the
-    /// released tasks so the caller can announce them on the fabric.
+    /// released task returns to `open` with its claim cleared; the holder is
+    /// remembered as `released_from` until someone claims the task, so it can
+    /// still close work it finished meanwhile (see
+    /// [`Store::complete_released_task`]). Returns the released tasks so the
+    /// caller can announce them on the fabric.
     pub fn release_expired_claims(&self) -> anyhow::Result<Vec<Task>> {
         let now = now_rfc3339();
         let conn = self.conn()?;
@@ -276,8 +280,8 @@ impl Store {
         let mut released = Vec::with_capacity(expired.len());
         for task in expired {
             let n = conn.execute(
-                "UPDATE tasks SET status = 'open', claimed_by = NULL, claim_expires_at = NULL,
-                     claimed_at = NULL, started_at = NULL
+                "UPDATE tasks SET status = 'open', released_from = claimed_by, claimed_by = NULL,
+                     claim_expires_at = NULL, claimed_at = NULL, started_at = NULL
                  WHERE id = ?1 AND status IN ('claimed', 'in_progress') AND claim_expires_at IS NOT NULL AND claim_expires_at < ?2",
                 params![task.id, now],
             )?;
@@ -286,6 +290,22 @@ impl Store {
             }
         }
         Ok(released)
+    }
+
+    /// Complete a task on behalf of the agent whose lease on it lapsed, as
+    /// long as nobody claimed it since: an agent waiting on a peer (a review,
+    /// a dependency) may outlive its lease and still finish the work. The
+    /// task is credited to that agent. Returns `true` when this call
+    /// completed it.
+    pub fn complete_released_task(&self, id: &str, agent_id: &str) -> anyhow::Result<bool> {
+        let conn = self.conn()?;
+        let updated = conn.execute(
+            "UPDATE tasks SET status = 'completed', claimed_by = ?2, released_from = NULL,
+                 claim_expires_at = NULL, completed_at = ?3
+             WHERE id = ?1 AND status = 'open' AND claimed_by IS NULL AND released_from = ?2",
+            params![id, agent_id, now_rfc3339()],
+        )?;
+        Ok(updated > 0)
     }
 
     /// Mark a task completed. Only a task that is not already in a terminal
@@ -326,6 +346,49 @@ mod tests {
             claim_expires_at: None,
             ..Default::default()
         }
+    }
+
+    /// Expire the current claim on `id` without waiting for the clock.
+    fn expire_claim(store: &Store, id: &str) {
+        store
+            .conn()
+            .unwrap()
+            .execute(
+                "UPDATE tasks SET claim_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?1",
+                params![id],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_lapsed_holder_may_still_complete_until_someone_claims() {
+        let store = Store::new_in_memory().unwrap();
+        let author = "agent://demo/haiku";
+        store.insert_task(&open_task("task_a", None)).unwrap();
+        store.claim_task("task_a", author, None).unwrap();
+        expire_claim(&store, "task_a");
+        assert_eq!(store.release_expired_claims().unwrap().len(), 1);
+
+        // A stranger cannot use the lapsed claim; the author can, and is credited.
+        assert!(!store
+            .complete_released_task("task_a", "agent://demo/opus")
+            .unwrap());
+        assert!(store.complete_released_task("task_a", author).unwrap());
+        let task = store.get_task("task_a").unwrap().unwrap();
+        assert_eq!(task.status, "completed");
+        assert_eq!(task.claimed_by.as_deref(), Some(author));
+        assert!(task.completed_at.is_some());
+
+        // Once another agent claims the released task, the author's turn is over.
+        store.insert_task(&open_task("task_b", None)).unwrap();
+        store.claim_task("task_b", author, None).unwrap();
+        expire_claim(&store, "task_b");
+        store.release_expired_claims().unwrap();
+        store
+            .claim_task("task_b", "agent://demo/opus", None)
+            .unwrap();
+        assert!(!store.complete_released_task("task_b", author).unwrap());
+        assert_eq!(store.get_task("task_b").unwrap().unwrap().status, "claimed");
     }
 
     #[test]

@@ -3031,6 +3031,12 @@ Your key is limited: shared rooms, tasks and your own corner. You never answer m
                     )
                 );
 
+                if (status === 'withdrawn') {
+                    const who = dec.responded_by ? ` by ${dec.responded_by}` : '';
+                    card.append(h('div', { className: 'decision-meta', style: 'margin-top: 0.5rem; margin-bottom: 0;', text: `Withdrawn${who}: nothing to answer.` }));
+                    return card;
+                }
+
                 if (answered) {
                     const chosen = options.find(o => o.id === dec.response_option_id);
                     const result = h('div', { className: 'decision-result' },

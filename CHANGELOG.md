@@ -62,6 +62,23 @@
   mailboxes). `publish_artifact` says where peers read the artifact. The
   storage rules are now in the daemon library and documented in
   `docs/configuration.md`.
+- **One request per question for the human.** Three agents finishing
+  together each filed the same publication decision (found in a six-AI run).
+  The hub now returns the open decision that already asks the same decider
+  under the same title (case, punctuation and spacing ignored) instead of
+  making a copy. A proposer can take back a request nobody answered:
+  `POST /decisions/:id/withdraw`, MCP tool `withdraw_decision`; status
+  `withdrawn`, announced on `_decision.<id>.responded`. `create_decision`
+  lists the other open decisions awaiting the same human.
+- **An author keeps the task it finished.** When an agent's lease lapsed
+  while it waited for a review, it could no longer close its own task, and
+  whoever reclaimed it got the credit. Now, until someone claims the task,
+  the agent whose lease lapsed may still complete it and is credited.
+  Publishing an artifact linked to a task (`task_id`) renews the lease, like
+  a progress update.
+- **Mentions are not wrapped twice.** A mention the hub already resolved,
+  `[@name](agent://...)`, quoted back in a new message, stays as written
+  (it was becoming `[[@name](...)](...)`) and still reaches its agent.
 - The Grok skill (`skills/mellowmesh-grok`) teaches the awareness loop.
 - Study: `docs/research/awareness-protocol-study.md`. Guide:
   `docs/awareness.md`.

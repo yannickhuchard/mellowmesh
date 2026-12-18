@@ -237,6 +237,8 @@ impl Store {
             "started_at TEXT",
             "completed_at TEXT",
             "blocked_from TEXT",
+            // The holder whose lease lapsed, until someone claims the task.
+            "released_from TEXT",
         ] {
             let _ = conn.execute(&format!("ALTER TABLE tasks ADD COLUMN {column}"), []);
         }

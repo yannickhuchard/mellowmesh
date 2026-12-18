@@ -282,6 +282,14 @@ pub fn handle_publish(
                 }
             }
         }
+        // An artifact linked to a task is progress on it too.
+        if msg.topic.starts_with("_artifact.") {
+            if let Some(task_id) = msg.headers.as_ref().and_then(|h| h.get("task_id")) {
+                if let Err(e) = state.store.renew_claim(task_id, &msg.from) {
+                    tracing::warn!("Lease renewal failed for {}: {}", task_id, e);
+                }
+            }
+        }
 
         // JSON Schema Contract Validation (compiled schemas are cached).
         let all_schemas = match state.caches.load_schemas(&state.store) {

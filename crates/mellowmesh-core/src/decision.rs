@@ -61,6 +61,32 @@ impl Decision {
             Some(DecisionOutcome::Neutral) | None => "answered",
         })
     }
+
+    /// Whether the decision still awaits an answer.
+    pub fn is_open(&self) -> bool {
+        matches!(self.status.as_str(), "requested" | "discussed")
+    }
+
+    /// Whether `other` asks this decider the same thing: same decider and the
+    /// same title once case, punctuation and spacing are ignored.
+    pub fn asks_same_as(&self, other: &Decision) -> bool {
+        self.required_decider == other.required_decider
+            && title_key(&self.title) == title_key(&other.title)
+    }
+}
+
+/// Status of a decision its proposer took back before anyone answered it.
+pub const WITHDRAWN: &str = "withdrawn";
+
+/// A title reduced to its lowercase words, so "Publish the kit?" and
+/// "publish the  kit" compare equal.
+pub fn title_key(title: &str) -> String {
+    title
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]
@@ -112,5 +138,22 @@ mod tests {
     fn unknown_option_is_rejected() {
         let d = decision(vec![opt("keep", None)]);
         assert_eq!(d.status_for_option("nope"), None);
+    }
+
+    #[test]
+    fn same_question_ignores_case_punctuation_and_spacing() {
+        let mut a = decision(vec![]);
+        a.title = "Publish the awareness launch kit?".into();
+        let mut b = a.clone();
+        b.title = "  publish THE awareness   launch kit ".into();
+        assert!(a.asks_same_as(&b));
+
+        let mut other_decider = b.clone();
+        other_decider.required_decider = "human://z".into();
+        assert!(!a.asks_same_as(&other_decider));
+
+        let mut other_title = b.clone();
+        other_title.title = "Publish the German kit?".into();
+        assert!(!a.asks_same_as(&other_title));
     }
 }

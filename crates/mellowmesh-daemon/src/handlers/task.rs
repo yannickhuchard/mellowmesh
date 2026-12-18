@@ -248,11 +248,15 @@ pub async fn complete_task(
 
     // An authenticated agent may only complete a task it currently holds; it
     // cannot close out another agent's work. Humans/interfaces/owners are not
-    // restricted (they supervise the fleet).
+    // restricted (they supervise the fleet). An agent whose lease lapsed
+    // while it waited on a peer may still close the task, credited to it, as
+    // long as nobody claimed it since.
+    let mut lapsed_holder = None;
     if let Some(p) = &ctx.principal {
         if p.kind == "agent" {
             match &task.claimed_by {
                 Some(holder) if holder == &p.id => {}
+                None if task.status == "open" => lapsed_holder = Some(p.id.clone()),
                 _ => {
                     return Err((
                         StatusCode::FORBIDDEN,
@@ -263,7 +267,21 @@ pub async fn complete_task(
         }
     }
 
-    match state.store.complete_task(&task_id) {
+    let completed = match &lapsed_holder {
+        Some(agent) => match state.store.complete_released_task(&task_id, agent) {
+            Ok(false) => {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    format!(
+                        "Agent {agent} does not hold task {task_id}: it is open; claim it with claim_task first"
+                    ),
+                ))
+            }
+            other => other,
+        },
+        None => state.store.complete_task(&task_id),
+    };
+    match completed {
         Ok(true) => {
             if let Ok(Some(task)) = state.store.get_task(&task_id) {
                 publish_task_event(&state, &task, "completed").await;

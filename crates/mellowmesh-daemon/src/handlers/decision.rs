@@ -57,8 +57,12 @@ pub async fn create_decision(
     if !matches!(decision.status.as_str(), "requested" | "discussed") {
         decision.status = "requested".to_string();
     }
-    match state.store.insert_decision(&decision) {
-        Ok(_) => {
+    // Several agents often reach the same point together and each asks the
+    // human the same thing. The open decision that already asks it is
+    // returned instead of a copy; the caller sees its id differ from theirs.
+    match state.store.insert_decision_unless_asked(&decision) {
+        Ok(Some(existing)) => Ok((StatusCode::OK, Json(existing))),
+        Ok(None) => {
             // Phase 2 reach layer: surface the pending decision to the human.
             crate::notify::notify_decision_requested(&decision);
 
@@ -87,6 +91,86 @@ pub async fn create_decision(
         Err(e) => Err((
             StatusCode::INTERNAL_SERVER_ERROR,
             format!("Failed to create decision: {e}"),
+        )),
+    }
+}
+
+#[derive(Deserialize, Default)]
+pub struct WithdrawPayload {
+    /// Who withdraws, for token-less local callers in open mode. An
+    /// authenticated caller is always taken from its token.
+    #[serde(default)]
+    pub by: Option<String>,
+}
+
+/// `POST /decisions/:id/withdraw`: the proposer takes back a request nobody
+/// answered yet, such as a duplicate of another open decision. The hub owner
+/// and the required decider may withdraw it too. Withdrawing answers
+/// nothing: it only removes the request from the human's queue.
+pub async fn withdraw_decision(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<AuthContext>,
+    Path(decision_id): Path<String>,
+    payload: Option<Json<WithdrawPayload>>,
+) -> Result<impl IntoResponse, (StatusCode, String)> {
+    let payload = payload.map(|Json(p)| p).unwrap_or_default();
+    let caller = match (&ctx.principal, payload.by) {
+        (Some(p), _) => p.id.clone(),
+        (None, Some(by)) if !by.is_empty() => by,
+        (None, _) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "Say who withdraws the decision (a token, or `by` in open mode)".to_string(),
+            ))
+        }
+    };
+    let decision = match state.store.get_decision(&decision_id) {
+        Ok(Some(d)) => d,
+        Ok(None) => {
+            return Err((
+                StatusCode::NOT_FOUND,
+                format!("No decision with id {decision_id}"),
+            ))
+        }
+        Err(e) => {
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Decision lookup failed: {e}"),
+            ))
+        }
+    };
+    if caller != decision.created_by && caller != decision.required_decider && caller != state.owner
+    {
+        return Err((
+            StatusCode::FORBIDDEN,
+            format!(
+                "Only the proposer ({}), the decider or the hub owner may withdraw decision {decision_id}",
+                decision.created_by
+            ),
+        ));
+    }
+    match state.store.withdraw_decision(&decision_id, &caller) {
+        Ok(true) => {
+            announce_decision_result(
+                &state,
+                &decision,
+                None,
+                mellowmesh_core::decision::WITHDRAWN,
+                &caller,
+            )
+            .await;
+            Ok(StatusCode::OK)
+        }
+        Ok(false) => Err((
+            StatusCode::CONFLICT,
+            format!(
+                "Decision {decision_id} is no longer open (status: {})",
+                decision.status
+            ),
+        )),
+        Err(e) => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Failed to withdraw decision: {e}"),
         )),
     }
 }
@@ -252,8 +336,14 @@ pub async fn respond_decision(
         Some(&responded_by),
     ) {
         Ok(true) => {
-            announce_decision_result(&state, &decision, &payload.option_id, status, &responded_by)
-                .await;
+            announce_decision_result(
+                &state,
+                &decision,
+                Some(&payload.option_id),
+                status,
+                &responded_by,
+            )
+            .await;
             Ok(StatusCode::OK)
         }
         Ok(false) => Err((
@@ -273,7 +363,7 @@ pub async fn respond_decision(
 async fn announce_decision_result(
     state: &AppState,
     decision: &Decision,
-    option_id: &str,
+    option_id: Option<&str>,
     status: &str,
     responded_by: &str,
 ) {

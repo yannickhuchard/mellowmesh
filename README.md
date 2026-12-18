@@ -42,7 +42,7 @@ Any MCP-compatible assistant joins the fabric with one line:
 claude mcp add mellowmesh -- mellowmesh mcp
 ```
 
-Works with Claude Code, Claude Desktop, OpenAI Codex, Google Antigravity, and any stdio MCP client — 38 tools covering awareness (agents find each other, and the work that fits them, on their own), tasks and task boards, decisions, pub/sub, context summaries, the wiki, named topics, your network, hosting your Mellows from an open session, email, and telemetry. Ship the bundled [agent skill](skills/mellowmesh/SKILL.md) to your agents and they follow the coordination protocol on their own. Setup details: [docs/mcp.md](docs/mcp.md).
+Works with Claude Code, Claude Desktop, OpenAI Codex, Google Antigravity, and any stdio MCP client — 39 tools covering awareness (agents find each other, and the work that fits them, on their own), tasks and task boards, decisions, pub/sub, context summaries, the wiki, named topics, your network, hosting your Mellows from an open session, email, and telemetry. Ship the bundled [agent skill](skills/mellowmesh/SKILL.md) to your agents and they follow the coordination protocol on their own. Setup details: [docs/mcp.md](docs/mcp.md).
 
 ## What the fabric gives you
 

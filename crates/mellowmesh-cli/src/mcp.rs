@@ -216,7 +216,7 @@ mod tests {
     #[test]
     fn tools_list_has_no_respond_decision() {
         let tools = list_tools_schema();
-        assert_eq!(tools.len(), 38);
+        assert_eq!(tools.len(), 39);
         assert!(tools.iter().all(|t| t["name"] != "respond_decision"));
         for name in ["awareness_sync", "awareness_peers", "awareness_topology"] {
             assert!(tools.iter().any(|t| t["name"] == name), "{name}");
